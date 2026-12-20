@@ -17,6 +17,9 @@ test('npm archive includes every compiled command but no source or local config'
 	const compiled = readdirSync(new URL('../dist/', import.meta.url), { recursive: true })
 		.filter((file) => file.endsWith('.js'))
 		.map((file) => 'dist/' + file.replaceAll('\\', '/'));
-	assert.deepEqual(files.sort(), ['README.md', 'package.json', 'dist/config/index.d.ts', 'dist/config/types.d.ts', ...compiled].sort());
+	assert.deepEqual(
+		files.sort(),
+		['README.md', 'package.json', 'dist/config/index.d.ts', 'dist/config/types.d.ts', 'dist/install/installFresh.d.ts', ...compiled].sort()
+	);
 	assert.ok(files.includes('dist/index.js'));
 });

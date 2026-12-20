@@ -2,9 +2,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import prompts from 'prompts';
 import { writeIfNotExists } from '../utils/fileUtils.js';
-import { existsFile, exportArtifacts } from '../utils/coreArtifacts.js';
-import { httpSourcePath, selectHttpSource } from '../utils/httpSources.js';
-import { promptResponse, responseContract, saveResponse } from './createResponse.js';
+import { assertArtifactName, existsFile, exportArtifacts } from '../utils/coreArtifacts.js';
+import { datasourceName, httpSourcePath, selectHttpSource } from '../utils/httpSources.js';
+import { buildResponse, promptResponse, responseContract, saveResponse } from './createResponse.js';
 import { registerDatasource } from './registerDatasource.js';
 
 type Contract = Awaited<ReturnType<typeof responseContract>>;
@@ -73,18 +73,28 @@ const chooseResponse = async (root: string, source: string) => {
 	return { contract: await responseContract(root, choice) };
 };
 
-export default async function createDatasource(): Promise<void> {
-	const className = await selectHttpSource();
+const configuredResponse = (source: string, wrapped: boolean) => {
+	if (!wrapped) return { response: undefined, contract: { name: 'BaseResponse', count: 1, rawCount: 0 } };
+	const response = buildResponse(source.replace(/Datasource$/, 'Response'), true);
+	return { response, contract: response.contract };
+};
+export default async function createDatasource(options?: { name: string; customResponse?: boolean; prefixUrl?: string }): Promise<void> {
+	const className = options ? datasourceName(options.name) : await selectHttpSource();
 	if (!className) return;
+	assertArtifactName(className, ['HttpDatasource', 'Datasource']);
 	const root = httpSourcePath(className);
 	const file = path.join(root, 'Datasource.ts');
 	const existing = await existsFile(file);
-	const selection = existing ? undefined : await chooseResponse(root, className);
+	const selection = existing
+		? undefined
+		: options
+			? configuredResponse(className, !!options.customResponse)
+			: await chooseResponse(root, className);
 	if (!existing && !selection) return;
 
-	let provider = false;
+	let provider = !!options;
 	const hasProvider = await existsFile(path.join(root, 'HttpProvider.ts'));
-	if (!hasProvider) {
+	if (!hasProvider && !options) {
 		const answer = await prompts({ type: 'confirm', name: 'provider', message: 'Create HttpProvider for this datasource?', initial: true });
 		if (answer.provider === undefined) return;
 		provider = answer.provider;
@@ -95,5 +105,5 @@ export default async function createDatasource(): Promise<void> {
 		await writeIfNotExists(file, template(className, selection.contract));
 	}
 	await exportArtifacts(root, 'Datasource', ...(hasProvider ? ['HttpProvider'] : []));
-	if (provider) await registerDatasource(className);
+	if (provider && !hasProvider) await registerDatasource(className, options?.prefixUrl);
 }

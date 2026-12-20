@@ -6,12 +6,16 @@ import { resolveConfig } from './resolveConfig.js';
 const template = (field: string) =>
 	"import { defineConfig } from '@azure-net/cli';\n\nexport default defineConfig({\n\t" + field + '\n});\n';
 
-export const initializeConfig = async (cwd = process.cwd()) => {
+export const initializeConfig = async (cwd = process.cwd(), boundaries?: string[], manager?: import('./types.js').PackageManager) => {
 	const { exists, filepath } = resolveConfigFile(cwd);
 	const config = await resolveConfig(cwd);
 	if (exists || !config.appBoundaries.length) return;
-	const names = config.appBoundaries.filter((name) => name !== 'Shared').map((name) => "'" + name + "'");
-	await writeFile(filepath, template('appBoundaries: [' + names.join(', ') + ']'), { flag: 'wx' });
+	const names = (boundaries ?? config.appBoundaries).filter((name) => name !== 'Shared').map((name) => "'" + name + "'");
+	await writeFile(
+		filepath,
+		template('appBoundaries: [' + names.join(', ') + ']' + (manager ? ',\n\tpackageManager: ' + JSON.stringify(manager) : '')),
+		{ flag: 'wx' }
+	);
 };
 
 export const prepareConfigUpdate = async (...args: ['defaultValidator', string] | ['runChecksBeforePush', boolean]) => {

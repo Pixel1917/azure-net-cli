@@ -40,26 +40,31 @@ const createLocalesIndexTemplate = (locales: string[]): string => {
 
 const createLocaleTemplate = (): string => `export default {};\n`;
 
-export default async function createTranslationManager(): Promise<void> {
-	const { localesRaw } = await prompts({
-		type: 'text',
-		name: 'localesRaw',
-		message: 'Enter locales (comma separated):',
-		initial: 'en, ru'
-	});
+export default async function createTranslationManager(options?: { locales: string[]; defaultLocale: string }): Promise<void> {
+	const { localesRaw } = options
+		? { localesRaw: options.locales.join(',') }
+		: await prompts({
+				type: 'text',
+				name: 'localesRaw',
+				message: 'Enter locales (comma separated):',
+				initial: 'en, ru'
+			});
 
 	const locales = parseLocales(String(localesRaw ?? 'en, ru'));
 
-	const { defaultLocale } = await prompts({
-		type: 'select',
-		name: 'defaultLocale',
-		message: 'Choose default locale:',
-		choices: locales.map((locale) => ({ title: locale, value: locale })),
-		initial: 0
-	});
+	const { defaultLocale } =
+		options ??
+		(await prompts({
+			type: 'select',
+			name: 'defaultLocale',
+			message: 'Choose default locale:',
+			choices: locales.map((locale) => ({ title: locale, value: locale })),
+			initial: 0
+		}));
 
 	const selectedDefaultLocale = String(defaultLocale ?? locales[0] ?? 'en');
 
+	if (!locales.includes(selectedDefaultLocale)) throw new Error('Invalid default locale');
 	const translationRoot = path.join(getBootstrapPath(), 'Localization');
 	const localesRoot = path.join(translationRoot, 'Locales');
 	await fs.mkdir(localesRoot, { recursive: true });

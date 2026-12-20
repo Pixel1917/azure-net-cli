@@ -1,6 +1,6 @@
 {
 	"name": "@azure-net/cli",
-	"version": "7.0.0-next.0",
+	"version": "7.0.0-next.1",
 	"type": "module",
 	"bin": {
 		"azure-net": "dist/index.js"
@@ -10,6 +10,10 @@
 		".": {
 			"types": "./dist/config/index.d.ts",
 			"default": "./dist/config/index.js"
+		},
+		"./install": {
+			"types": "./dist/install/installFresh.d.ts",
+			"default": "./dist/install/installFresh.js"
 		}
 	},
 	"license": "MIT",
@@ -53,7 +57,8 @@
 		"dist/**/*.js",
 		"dist/config/index.d.ts",
 		"dist/config/types.d.ts",
-		"README.md"
+		"README.md",
+		"dist/install/installFresh.d.ts"
 	],
 	"engines": {
 		"node": ">=22.15.0"

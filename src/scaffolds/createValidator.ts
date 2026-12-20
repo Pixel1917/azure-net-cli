@@ -28,13 +28,15 @@ export abstract class ${factoryName}<T extends object, TContext = unknown> exten
 }
 `;
 
-export default async function createValidator(): Promise<void> {
-	const { validatorNameRaw } = await prompts({
-		type: 'text',
-		name: 'validatorNameRaw',
-		message: 'Base validator name:',
-		initial: 'BaseValidator'
-	});
+export default async function createValidator(options?: { name: string; messages?: keyof typeof catalogs }): Promise<void> {
+	const { validatorNameRaw } = options
+		? { validatorNameRaw: options.name }
+		: await prompts({
+				type: 'text',
+				name: 'validatorNameRaw',
+				message: 'Base validator name:',
+				initial: 'BaseValidator'
+			});
 
 	if (validatorNameRaw === undefined) return;
 	const validatorName = toPascalCase(validatorNameRaw);
@@ -55,27 +57,31 @@ export default async function createValidator(): Promise<void> {
 		)
 			throw new Error('Expected an exported generic abstract class ' + validatorName + ' in ' + filePath);
 	} else {
-		const { preset } = await prompts({
-			type: 'select',
-			name: 'preset',
-			message: 'Choose validation messages:',
-			choices: [
-				{ title: 'Russian', value: 'ru' },
-				{ title: 'English', value: 'en' },
-				{ title: 'i18n', value: 'i18n' }
-			],
-			initial: 2
-		});
+		const { preset } = options
+			? { preset: options.messages ?? 'i18n' }
+			: await prompts({
+					type: 'select',
+					name: 'preset',
+					message: 'Choose validation messages:',
+					choices: [
+						{ title: 'Russian', value: 'ru' },
+						{ title: 'English', value: 'en' },
+						{ title: 'i18n', value: 'i18n' }
+					],
+					initial: 2
+				});
 
 		if (preset === undefined) return;
 		content = validatorTemplate(validatorName, catalogs[preset as keyof typeof catalogs]);
 	}
-	const { useAsDefault } = await prompts({
-		type: 'confirm',
-		name: 'useAsDefault',
-		message: 'Use this base validator as default for the project?',
-		initial: true
-	});
+	const { useAsDefault } = options
+		? { useAsDefault: true }
+		: await prompts({
+				type: 'confirm',
+				name: 'useAsDefault',
+				message: 'Use this base validator as default for the project?',
+				initial: true
+			});
 
 	if (useAsDefault === undefined) return;
 	const saveConfig = useAsDefault ? await prepareConfigUpdate('defaultValidator', validatorName) : undefined;

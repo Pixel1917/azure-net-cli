@@ -30,6 +30,10 @@ export class ${name}<TData, TMeta = unknown> extends BaseResponse<TData, TMeta, 
 
 const checkName = (name: string) => assertArtifactName(name, ['BaseResponse', 'HttpResponse']);
 
+export const buildResponse = (name: string, wrapped: boolean) => {
+	checkName(name);
+	return { name, content: template(name, wrapped), contract: { name, count: wrapped ? 2 : 1, rawCount: wrapped ? 2 : 0 } };
+};
 export const promptResponse = async (source: string) => {
 	const { raw } = await prompts({
 		type: 'text',
@@ -47,8 +51,7 @@ export const promptResponse = async (source: string) => {
 		message: 'Use a backend response wrapper with data and meta?',
 		initial: true
 	});
-	if (wrapped !== undefined)
-		return { name, content: template(name, wrapped), contract: { name, count: wrapped ? 2 : 1, rawCount: wrapped ? 2 : 0 } };
+	if (wrapped !== undefined) return buildResponse(name, wrapped);
 };
 
 export const saveResponse = async (root: string, response: { name: string; content: string }) => {
