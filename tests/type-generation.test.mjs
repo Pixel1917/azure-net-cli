@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import ts from 'typescript';
-import { parseObjectInput } from '../src/generate/module/generateTypesJson.js';
-import { extractInterfaceFields, updateRulesObject } from '../src/generate/module/generateSchemaFromType.js';
+import { parseObjectInput } from '../dist/generate/module/generateTypesJson.js';
+import { extractInterfaceFields, updateRulesObject } from '../dist/generate/validator/updateValidator.js';
 
 test('JSON and JS literals support nested objects without executing code', () => {
 	const value = parseObjectInput(`{id: 42, nested: {value: '}'}, list: [1, 'two', null], enabled: true,}`);

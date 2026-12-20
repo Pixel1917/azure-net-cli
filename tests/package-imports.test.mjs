@@ -4,8 +4,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import ts from 'typescript';
-import initAliases from '../src/init/initAliases.js';
-import { mergePackageImports, resolvePackageImport } from '../src/utils/packageImports.js';
+import initAliases from '../dist/init/initAliases.js';
+import { mergePackageImports, resolvePackageImport } from '../dist/utils/packageImports.js';
 
 test('initialization writes imports only, preserves Vite byte-for-byte and is idempotent', async () => {
 	const cwd = process.cwd(),
@@ -25,15 +25,10 @@ test('initialization writes imports only, preserves Vite byte-for-byte and is id
 		assert.equal(imports['#applicationCore/*'].default, './src/app/ApplicationCore/*');
 		assert.equal(imports['#bootstrap/*'].default, './src/bootstrap/*');
 		assert.equal(imports['#bootstrap'], './src/bootstrap/index.ts');
-		assert.equal(imports['#program'], './src/program.ts');
+		assert.equal(imports['#program'], undefined);
 		assert.equal(imports['#applicationCore'], undefined);
 		assert.equal(imports['#platform/*'], undefined);
-		for (const file of [
-			'app/ApplicationCore/Http/ApiDatasource/index.ts',
-			'bootstrap/index.ts',
-			'bootstrap/Handlers/index.ts',
-			'program.ts'
-		]) {
+		for (const file of ['app/ApplicationCore/Http/ApiDatasource/index.ts', 'bootstrap/index.ts', 'bootstrap/Handlers/index.ts']) {
 			await fs.mkdir(path.dirname(`src/${file}`), { recursive: true });
 			await fs.writeFile(`src/${file}`, 'export const value = 42;');
 		}
@@ -45,8 +40,7 @@ test('initialization writes imports only, preserves Vite byte-for-byte and is id
 			'#contexts/Orders/Order',
 			'#applicationCore/Http/ApiDatasource',
 			'#bootstrap',
-			'#bootstrap/Handlers',
-			'#program'
+			'#bootstrap/Handlers'
 		])
 			assert(
 				ts.resolveModuleName(

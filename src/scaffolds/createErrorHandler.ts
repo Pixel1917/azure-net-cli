@@ -9,8 +9,7 @@ export default async function createErrorHandler(): Promise<void> {
 		`import type { AppServerErrorContext } from '@azure-net/kit';
 
 export const ErrorHandler = ({ error }: AppServerErrorContext) => {
-	// Report server errors here. HTTP retry belongs to ApiDatasource.
- void error;
+	void error;
 };
 `
 	);

@@ -1,42 +1,17 @@
 import assert from 'node:assert/strict';
-import { after, test } from 'node:test';
+import { test } from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL, fileURLToPath } from 'node:url';
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { EventEmitter } from 'node:events';
-import ts from 'typescript';
 
-// Isolated TS transpilation: no global build or generated files in the working tree.
-const root = fileURLToPath(new URL('../', import.meta.url));
-const output = fs.mkdtempSync(path.join(os.tmpdir(), 'azure-net-git-tests-'));
-after(() => fs.rmSync(output, { recursive: true, force: true }));
-fs.writeFileSync(path.join(output, 'package.json'), '{"type":"module"}');
-fs.symlinkSync(path.join(root, 'node_modules'), path.join(output, 'node_modules'), 'dir');
-function compile(dir) {
-	for (const entry of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
-		const relative = path.join(dir, entry.name);
-		if (entry.isDirectory()) compile(relative);
-		else if (entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts')) {
-			const target = path.join(output, relative.replace(/\.ts$/, '.js'));
-			fs.mkdirSync(path.dirname(target), { recursive: true });
-			fs.writeFileSync(
-				target,
-				ts.transpileModule(fs.readFileSync(path.join(root, relative), 'utf8'), {
-					compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 }
-				}).outputText
-			);
-		}
-	}
-}
-compile('src');
-const load = (file) => import(pathToFileURL(path.join(output, file)).href);
-const { default: commit, validateSubject, formatCommitMessage, CommitCancelledError } = await load('src/git/commit.js');
-const { default: push } = await load('src/git/push.js');
-const { runGit } = await load('src/git/runGit.js');
-const { default: prettierConfig } = await load('src/plugins/prettierConfig.js');
+import commit, { validateSubject, formatCommitMessage, CommitCancelledError } from '../dist/git/commit.js';
+import push from '../dist/git/push.js';
+import { runGit } from '../dist/git/runGit.js';
+import prettierConfig from '../dist/plugins/prettierConfig.js';
+
 const answers = { type: 'feat', subject: 'support git commands' };
 const prompt = async () => answers;
 

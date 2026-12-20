@@ -13,8 +13,7 @@ export const PACKAGE_IMPORTS = {
 			...(key === '#bootstrap' ? [[key, root + '/index.ts']] : []),
 			[key + '/*', { types: [root + '/*.ts', root + '/*/index.ts', root + '/*'], default: root + '/*' }]
 		])
-	),
-	'#program': './src/program.ts'
+	)
 };
 export async function mergePackageImports(content: string): Promise<string> {
 	const json = JSON.parse(content);

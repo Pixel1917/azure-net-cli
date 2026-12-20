@@ -5,8 +5,9 @@ import path from 'node:path';
 import os from 'node:os';
 import vm from 'node:vm';
 import ts from 'typescript';
-import { planMigration, applyMigration } from '../src/migrate/migrate.js';
-import { updateDefaultFactoryConfig } from '../src/scaffolds/updateDefaultFactoryConfig.js';
+import { planMigration, applyMigration } from '../dist/migrate/migrate.js';
+import { updateConfig } from '../dist/config/updateConfig.js';
+import { migrateConfig } from '../dist/migrate/config.js';
 
 test('provider graphs preserve lazy service sharing instead of flattening into global DI', async () =>
 	fixture(async (root) => {
@@ -180,11 +181,13 @@ test('refuses a changed source after preview', async () =>
 
 test('flattens only literal config spreads, preserves functions and dynamic spreads', () => {
 	const source = `export default { ...{ ...{presentationWorkspaces:['Admin'],groupRoutesFunc: (route)=>route.url}, defaultSchemaFactory:'Schema' }, defaultPresenterFactory:'Old' };`;
-	const next = updateDefaultFactoryConfig(source, 'defaultPresenterFactory', 'AppPresenter');
+	const next = migrateConfig(source, []).content;
+	assert.match(next, /defaultValidator/);
+	assert.match(next, /appBoundaries/);
 	assert.doesNotMatch(next, /\.\.\./);
 	assert.match(next, /groupRoutesFunc/);
-	assert.equal(updateDefaultFactoryConfig(next, 'defaultPresenterFactory', 'AppPresenter'), next);
-	const dynamic = updateDefaultFactoryConfig('export default { ...custom };', 'defaultSchemaFactory', 'Schema');
+	assert.equal(migrateConfig(next, []).content, next);
+	const dynamic = updateConfig('export default { ...custom };', 'defaultSchemaFactory', 'Schema');
 	assert.match(dynamic, /\.\.\.custom/);
 });
 
@@ -221,9 +224,9 @@ test('refuses a newly occupied target and leaves the legacy tree intact', async 
 
 test('normalization preserves getter spread semantics and duplicate keys', () => {
 	const source = 'export default { ...{ get name() { return "test" } }, defaultSchemaFactory: "Old" };';
-	assert.match(updateDefaultFactoryConfig(source, 'defaultSchemaFactory', 'New'), /\.\.\./);
+	assert.match(updateConfig(source, 'defaultSchemaFactory', 'New'), /\.\.\./);
 	const duplicate = 'export default { ...{x: 1}, x: 2 };';
-	assert.match(updateDefaultFactoryConfig(duplicate, 'defaultSchemaFactory', 'New'), /\.\.\./);
+	assert.match(updateConfig(duplicate, 'defaultSchemaFactory', 'New'), /\.\.\./);
 });
 
 test('preserves Sass partial imports and implicit namespaces after PascalCase renaming', async () =>

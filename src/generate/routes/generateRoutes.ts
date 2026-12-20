@@ -1,273 +1,229 @@
-import fs from 'node:fs/promises';
+import { applyChanges, current, type FileChange } from '../../utils/fileChanges.js';
+import { collect, type Group } from './RouteTree.js';
 import path from 'node:path';
-import prompts from 'prompts';
-import { loadUserConfig } from '../../utils/loadConfig.js';
-import { toCamelCase } from '../../utils/contextUtils.js';
+import ts from 'typescript';
 
-type RouteGroupingMode = 'root-groups' | 'config-function' | 'none';
-
-export type RouteGenerationMeta = {
-	url: string;
-	routeDir: string;
-	relativeDir: string;
-	segments: string[];
-	dynamicParams: string[];
-	rootGroup?: string;
-	groupStack: string[];
-	depth: number;
-	hasChildren: boolean;
-	hasPage: boolean;
-	hasServer: boolean;
+const quote = (value: string): string => `'${JSON.stringify(value).slice(1, -1).replace(/\\"/g, '"').replace(/'/g, "\\'")}'`;
+const relativeImport = (from: string, to: string): string => {
+	const relative = path.posix.relative(path.posix.dirname(from), to).replace(/\.ts$/, '');
+	return relative.startsWith('.') ? relative : './' + relative;
 };
-
-type RouteRecord = RouteGenerationMeta;
-type RouteGroupResolver = (route: RouteGenerationMeta) => string | null | undefined;
-
-const getRoutesDir = (): string => path.join(process.cwd(), 'src', 'routes');
-const ROUTE_FILE_PATTERN = /^\+(page|server)(?:\.server)?\.(?:svelte|ts|js)$/;
-const PAGE_FILE_PATTERN = /^\+page(?:\.server)?\.(?:svelte|ts|js)$/;
-const SERVER_FILE_PATTERN = /^\+server\.(?:ts|js)$/;
-
-const isRouteGroup = (segment: string): boolean => /^\(.+\)$/.test(segment);
-const getRouteGroupName = (segment: string): string => segment.slice(1, -1).trim();
-
-const extractParamName = (rawParam: string): string => {
-	const withoutRest = rawParam.startsWith('...') ? rawParam.slice(3) : rawParam;
-	const matcherIndex = withoutRest.indexOf('=');
-	return matcherIndex === -1 ? withoutRest : withoutRest.slice(0, matcherIndex);
-};
-
-const convertDynamicSegments = (segment: string): { variants: string[]; params: string[] } => {
-	const optionalMatch = segment.match(/^\[\[(.+)\]\]$/);
-	if (optionalMatch?.[1]) {
-		const paramName = extractParamName(optionalMatch[1]);
-		return { variants: ['', `{${paramName}}`], params: [paramName] };
-	}
-
-	const params: string[] = [];
-	const converted = segment.replace(/\[(.+?)\]/g, (_match, rawParam: string) => {
-		const paramName = extractParamName(rawParam);
-		if (paramName.length) params.push(paramName);
-		return `{${paramName}}`;
-	});
-
-	return { variants: [converted], params };
-};
-
-const normalizeUrl = (segments: string[]): string => {
-	const filtered = segments.filter(Boolean);
-	return filtered.length ? `/${filtered.join('/')}` : '/';
-};
-
-const createRouteVariants = (segments: string[]): { urls: string[]; dynamicParams: string[] } => {
-	let variants: string[][] = [[]];
-	const dynamicParams = new Set<string>();
-
-	for (const segment of segments) {
-		if (isRouteGroup(segment)) continue;
-
-		const converted = convertDynamicSegments(segment);
-		for (const param of converted.params) {
-			dynamicParams.add(param);
-		}
-
-		const nextVariants: string[][] = [];
-		for (const variant of variants) {
-			for (const nextSegment of converted.variants) {
-				nextVariants.push(nextSegment ? [...variant, nextSegment] : [...variant]);
+// Follow existing group imports so changing the output layout never duplicates old pages.
+const registeredPages = async (entry: string) => {
+	const pages = new Map<string, string | undefined>();
+	const visited = new Set<string>();
+	const visitFile = async (file: string): Promise<void> => {
+		if (visited.has(file)) return;
+		visited.add(file);
+		const content = await current(file);
+		if (content === null) return;
+		const source = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true);
+		const names = new Set<string>();
+		for (const statement of source.statements) {
+			if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
+			const bindings = statement.importClause?.namedBindings;
+			if (bindings && ts.isNamedImports(bindings) && !statement.importClause?.isTypeOnly) {
+				for (const binding of bindings.elements)
+					if (!binding.isTypeOnly && (binding.propertyName ?? binding.name).text === 'page') names.add(binding.name.text);
+			}
+			const specifier = statement.moduleSpecifier.text;
+			if (
+				specifier.startsWith('.') &&
+				bindings &&
+				ts.isNamedImports(bindings) &&
+				bindings.elements.some((b) => (b.propertyName ?? b.name).text === 'routes')
+			) {
+				const target = path.resolve(path.dirname(file), specifier.replace(/\.(?:js|ts)$/, ''));
+				await visitFile((await current(target + '.ts')) !== null ? target + '.ts' : path.join(target, 'index.ts'));
 			}
 		}
-		variants = nextVariants;
-	}
-
-	return {
-		urls: [...new Set(variants.map(normalizeUrl))],
-		dynamicParams: [...dynamicParams]
+		const visit = (node: ts.Node): void => {
+			if (
+				ts.isCallExpression(node) &&
+				ts.isIdentifier(node.expression) &&
+				names.has(node.expression.text) &&
+				node.arguments[0] &&
+				ts.isStringLiteralLike(node.arguments[0])
+			) {
+				const options = node.arguments[1];
+				const id =
+					options && ts.isObjectLiteralExpression(options)
+						? options.properties.find((p) => ts.isPropertyAssignment(p) && p.name.getText(source).replace(/['"]/g, '') === 'routeId')
+						: undefined;
+				pages.set(
+					node.arguments[0].text,
+					id && ts.isPropertyAssignment(id) && ts.isStringLiteralLike(id.initializer) ? id.initializer.text : undefined
+				);
+			}
+			ts.forEachChild(node, visit);
+		};
+		visit(source);
 	};
+	await visitFile(entry);
+	return pages;
 };
 
-const hasRouteFile = (files: string[]): boolean => files.some((file) => ROUTE_FILE_PATTERN.test(file));
-const hasPageFile = (files: string[]): boolean => files.some((file) => PAGE_FILE_PATTERN.test(file));
-const hasServerFile = (files: string[]): boolean => files.some((file) => SERVER_FILE_PATTERN.test(file));
-
-const readDirSafe = async (dir: string): Promise<import('node:fs').Dirent[]> => {
-	try {
-		return await fs.readdir(dir, { withFileTypes: true });
-	} catch {
-		return [];
+const updateGroup = (group: Group, registered: Map<string, string | undefined>, existing?: string): string => {
+	for (const page of group.pages) {
+		const previous = registered.get(page.path);
+		if (previous && previous !== page.id)
+			throw new Error(
+				'Route ' + page.path + ' changed routeId from ' + previous + ' to ' + page.id + '. Review its group and access policy manually.'
+			);
 	}
-};
-
-const collectRoutes = async (
-	dir: string,
-	segments: string[] = [],
-	groupStack: string[] = [],
-	rootGroup?: string
-): Promise<RouteRecord[]> => {
-	const entries = (await readDirSafe(dir)).sort((a, b) => a.name.localeCompare(b.name));
-	const files = entries.filter((entry) => entry.isFile()).map((entry) => entry.name);
-	const dirs = entries.filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'));
-	const routes: RouteRecord[] = [];
-	const routeVariants = createRouteVariants(segments);
-
-	if (hasRouteFile(files)) {
-		for (const url of routeVariants.urls) {
-			routes.push({
-				url,
-				routeDir: dir,
-				relativeDir: path.relative(getRoutesDir(), dir) || '.',
-				segments,
-				dynamicParams: routeVariants.dynamicParams,
-				rootGroup,
-				groupStack,
-				depth: segments.length,
-				hasChildren: dirs.length > 0,
-				hasPage: hasPageFile(files),
-				hasServer: hasServerFile(files)
-			});
+	let content =
+		existing ??
+		`import { ${group.pages.some((p) => !registered.has(p.path)) ? 'page, ' : ''}group } from ${quote(relativeImport(group.file, 'Context.ts'))};\n\nexport const routes = group(${quote(group.path)}, {\n\tpages: []\n});\n`;
+	const source = ts.createSourceFile(group.file, content, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+	const fail = (): never => {
+		throw new Error(
+			`Cannot safely update ${group.file}: keep an exported routes = group(..., { pages: [...] }) with a literal pages array. Existing files were not changed.`
+		);
+	};
+	if ((source as ts.SourceFile & { parseDiagnostics: readonly unknown[] }).parseDiagnostics.length) fail();
+	let array: ts.ArrayLiteralExpression | undefined;
+	for (const statement of source.statements) {
+		if (!ts.isVariableStatement(statement) || !statement.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) continue;
+		for (const declaration of statement.declarationList.declarations) {
+			if (
+				!ts.isIdentifier(declaration.name) ||
+				declaration.name.text !== 'routes' ||
+				!declaration.initializer ||
+				!ts.isCallExpression(declaration.initializer)
+			)
+				continue;
+			const options = declaration.initializer.arguments[1];
+			if (!options || !ts.isObjectLiteralExpression(options)) continue;
+			if (options.properties.some(ts.isSpreadAssignment)) fail();
+			for (const prop of options.properties) {
+				if (
+					ts.isPropertyAssignment(prop) &&
+					prop.name.getText(source).replace(/['"]/g, '') === 'pages' &&
+					ts.isArrayLiteralExpression(prop.initializer)
+				)
+					array = prop.initializer;
+			}
 		}
 	}
-
-	for (const child of dirs) {
-		const childGroupName = isRouteGroup(child.name) ? getRouteGroupName(child.name) : undefined;
-		const nextGroupStack = childGroupName ? [...groupStack, childGroupName] : groupStack;
-		const nextRootGroup = rootGroup ?? (segments.length === 0 ? childGroupName : undefined);
-		const childRoutes = await collectRoutes(path.join(dir, child.name), [...segments, child.name], nextGroupStack, nextRootGroup);
-		routes.push(...childRoutes);
+	if (!array) return fail();
+	const additions: string[] = [];
+	const imports: string[] = [];
+	const known = new Set(registered.keys());
+	const visit = (node: ts.Node): void => {
+		if (
+			ts.isCallExpression(node) &&
+			ts.isIdentifier(node.expression) &&
+			node.expression.text === pageName &&
+			node.arguments[0] &&
+			ts.isStringLiteralLike(node.arguments[0])
+		)
+			known.add(node.arguments[0].text);
+		ts.forEachChild(node, visit);
+	};
+	let pageName: string | undefined;
+	for (const statement of source.statements) {
+		if (
+			!ts.isImportDeclaration(statement) ||
+			!ts.isStringLiteral(statement.moduleSpecifier) ||
+			statement.importClause?.isTypeOnly ||
+			!['@azure-net/kit', '@azure-net/kit/client', relativeImport(group.file, 'Context.ts')].includes(
+				statement.moduleSpecifier.text.replace(/\.(?:js|ts)$/, '')
+			)
+		)
+			continue;
+		const bindings = statement.importClause?.namedBindings;
+		if (bindings && ts.isNamedImports(bindings))
+			for (const binding of bindings.elements)
+				if (!binding.isTypeOnly && (binding.propertyName ?? binding.name).text === 'page') pageName = binding.name.text;
 	}
-
-	return routes;
+	source.statements.forEach(visit);
+	const names = new Set<string>();
+	const collectNames = (node: ts.Node): void => {
+		if (ts.isIdentifier(node)) names.add(node.text);
+		ts.forEachChild(node, collectNames);
+	};
+	collectNames(source);
+	if (!pageName && group.pages.some((p) => !known.has(p.path))) {
+		pageName = 'page';
+		let suffix = 2;
+		while (names.has(pageName)) pageName = 'routePage' + suffix++;
+		imports.push(
+			`import { ${pageName === 'page' ? 'page' : 'page as ' + pageName} } from ${quote(relativeImport(group.file, 'Context.ts'))};`
+		);
+	}
+	for (const page of group.pages)
+		if (!known.has(page.path)) additions.push(`${pageName}(${quote(page.path)}, { routeId: ${quote(page.id)} })`);
+	for (const child of group.children) {
+		const relative = relativeImport(group.file, child.file);
+		let name: string | undefined;
+		for (const statement of source.statements) {
+			if (
+				!ts.isImportDeclaration(statement) ||
+				!ts.isStringLiteral(statement.moduleSpecifier) ||
+				statement.moduleSpecifier.text.replace(/\.(?:js|ts)$/, '') !== relative.replace(/\.js$/, '')
+			)
+				continue;
+			const bindings = statement.importClause?.namedBindings;
+			if (bindings && ts.isNamedImports(bindings) && !statement.importClause?.isTypeOnly)
+				name ??= bindings.elements.find((b) => !b.isTypeOnly && (b.propertyName ?? b.name).text === 'routes')?.name.text;
+		}
+		if (!name) {
+			const base = 'Group' + child.file.split('/').slice(0, -1).join('') + 'Routes';
+			name = base;
+			let index = 2;
+			while (names.has(name)) name = base + index++;
+			names.add(name);
+			imports.push(`import { routes as ${name} } from ${quote(relative)};`);
+		}
+		if (!array.elements.some((node) => ts.isIdentifier(node) && node.text === name)) additions.push(name);
+	}
+	if (!additions.length) return content;
+	// Insert after the last AST element, before trailing comments. No printing or rewriting user code.
+	const last = array.elements.at(-1);
+	const position = last ? last.end : array.getStart(source) + 1;
+	const comma = last ? ',' : '';
+	const insertion = `${comma}\n\t\t${additions.join(',\n\t\t')}\n\t`;
+	content = content.slice(0, position) + insertion + content.slice(position);
+	return (imports.length ? imports.join('\n') + '\n' : '') + content;
 };
 
-const sanitizeGroupName = (value: string): string => {
-	const trimmed = value.trim();
-	return trimmed.length ? trimmed : 'routes';
-};
-
-const toRouteVariableName = (groupName: string): string => {
-	const base = toCamelCase(sanitizeGroupName(groupName).replace(/[^\p{L}\p{N}_-]+/gu, '-'));
-	return `${base || 'routes'}Routes`;
-};
-
-const ensureUniqueVariableName = (name: string, used: Set<string>): string => {
-	if (!used.has(name)) {
-		used.add(name);
-		return name;
-	}
-
-	let index = 2;
-	let nextName = `${name}${index}`;
-	while (used.has(nextName)) {
-		index += 1;
-		nextName = `${name}${index}`;
-	}
-	used.add(nextName);
-	return nextName;
-};
-
-const createGroupMap = (routes: RouteRecord[], mode: RouteGroupingMode, resolver?: RouteGroupResolver): Map<string, RouteRecord[]> => {
-	const groups = new Map<string, RouteRecord[]>();
-
-	for (const route of routes) {
-		const groupName =
-			mode === 'none'
-				? 'routes'
-				: mode === 'root-groups'
-					? (route.rootGroup ?? 'routes')
-					: (sanitizeGroupName(String(resolver?.(route) ?? 'routes')) ?? 'routes');
-		const list = groups.get(groupName) ?? [];
-		list.push(route);
-		groups.set(groupName, list);
-	}
-
-	return groups;
-};
-
-const createStringArray = (items: string[], indent = '\t'): string => {
-	if (!items.length) return '[]';
-	return `[\n${items.map((item) => `${indent}'${item}'`).join(',\n')}\n]`;
-};
-
-const createGeneratedFile = (groups: Map<string, RouteRecord[]>): string => {
-	const usedVariables = new Set<string>();
-	const groupEntries = [...groups.entries()].map(([groupName, routes]) => ({
-		groupName,
-		variableName: ensureUniqueVariableName(
-			groupName === 'routes' ? (groups.size === 1 ? 'routes' : 'ungroupedRoutes') : toRouteVariableName(groupName),
-			usedVariables
-		),
-		routes: [...new Set(routes.map((route) => route.url))].sort((a, b) => a.localeCompare(b))
-	}));
-
-	const lines: string[] = ['// This file is generated by `azure-net generate routes`.', '// Do not edit it manually.', ''];
-
-	for (const group of groupEntries) {
-		lines.push(`export const ${group.variableName} = ${createStringArray(group.routes)} as const;`);
-		lines.push('');
-	}
-
-	if (groupEntries.length !== 1 || groupEntries[0]?.variableName !== 'routes') {
-		lines.push(`export const routes = [${groupEntries.map((group) => `...${group.variableName}`).join(', ')}] as const;`);
-		lines.push('');
-	}
-
-	lines.push('export type Route = (typeof routes)[number];');
-	lines.push('');
-
-	return `${lines.join('\n')}\n`;
-};
-
-const selectGroupingMode = async (): Promise<RouteGroupingMode | null> => {
-	const { mode } = await prompts({
-		type: 'select',
-		name: 'mode',
-		message: 'How should routes be grouped?',
-		choices: [
-			{ title: 'By root route groups: (account), (landing), ...', value: 'root-groups' },
-			{ title: 'By azure-net.config.ts groupRoutesFunc', value: 'config-function' },
-			{ title: 'Do not group, generate one routes array', value: 'none' }
-		]
-	});
-
-	return mode ? (mode as RouteGroupingMode) : null;
-};
-
-const getConfigRouteGroupResolver = async (): Promise<RouteGroupResolver | null> => {
-	const config = await loadUserConfig();
-	if (typeof config.groupRoutesFunc !== 'function') {
-		console.error('❌ `groupRoutesFunc` is missing in azure-net.config.ts/js or is not a function.');
-		console.error('Example:');
-		console.error('export default {');
-		console.error("\tgroupRoutesFunc: (route) => route.rootGroup ?? 'app'");
-		console.error('};');
-		return null;
-	}
-
-	return config.groupRoutesFunc as RouteGroupResolver;
-};
-
-export default async function generateRoutes(): Promise<void> {
-	const mode = await selectGroupingMode();
-	if (!mode) return;
-
-	const resolver = mode === 'config-function' ? await getConfigRouteGroupResolver() : undefined;
-	if (mode === 'config-function' && !resolver) {
-		process.exitCode = 1;
-		return;
-	}
-
-	const routes = await collectRoutes(getRoutesDir());
-	if (!routes.length) {
-		console.warn('⚠️ No SvelteKit routes found in src/routes');
-		return;
-	}
-
-	const groups = createGroupMap(routes, mode, resolver ?? undefined);
-	const outputDir = path.join(process.cwd(), 'src', 'bootstrap', 'Routes');
-	const outputFile = path.join(outputDir, 'index.ts');
-
-	await fs.mkdir(outputDir, { recursive: true });
-	await fs.writeFile(outputFile, createGeneratedFile(groups), 'utf-8');
-
-	console.log(`✅ Routes generated: ${outputFile}`);
+export async function planRoutes(pending?: string[]): Promise<FileChange[]> {
+	const tree = await collect(path.join(process.cwd(), 'src/routes'), pending);
+	const output = path.join(process.cwd(), 'src/bootstrap/Routes');
+	const registered = await registeredPages(path.join(output, 'Routes.ts'));
+	const changes: FileChange[] = [];
+	const create = async (file: string, updated: string) => {
+		if ((await current(file)) === null) changes.push({ file, original: null, updated });
+	};
+	const plan = async (group: Group): Promise<void> => {
+		const file = path.join(output, group.file);
+		const existing = await current(file);
+		const next = updateGroup(group, registered, existing ?? undefined);
+		if (next !== existing) changes.push({ file, original: existing, updated: next });
+		for (const child of group.children) await plan(child);
+	};
+	await plan(tree);
+	const context = path.join(output, 'Context.ts');
+	await create(
+		context,
+		`import { Router } from '@azure-net/kit/client';\n\nexport const provide = () => ({});\n\nexport const { page, group } = Router.withContext<ReturnType<typeof provide>>();\n`
+	);
+	const router = path.join(output, 'Router.ts');
+	await create(
+		router,
+		`import { Router } from '@azure-net/kit/client';\nimport { provide } from './Context';\nimport { routes } from './Routes';\n\nexport const router = new Router([routes], { provide, unknownRoutes: 'deny' });\n`
+	);
+	const index = path.join(output, 'index.ts');
+	await create(index, `export { router } from './Router';\nexport { routes } from './Routes';\n`);
+	return changes;
+}
+export default async function generateRoutes() {
+	const changes = await planRoutes();
+	await applyChanges(changes);
+	for (const { file } of changes) console.log('Updated: ' + path.relative(process.cwd(), file));
+	console.log(
+		changes.length
+			? 'Routes added. Existing policies, Context.ts and Router.ts were preserved. Configure provide in Context.ts.'
+			: 'Routes are up to date; no files changed.'
+	);
 }

@@ -1,1 +1,1 @@
-export { default } from '../module/generateUseCases.js';
+export { default } from '../useCases/generateUseCases.js';

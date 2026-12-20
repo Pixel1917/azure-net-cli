@@ -1,5 +1,5 @@
 import checkProject from '../checks/checkProject.js';
-import { loadUserConfig } from '../utils/loadConfig.js';
+import { resolveConfig } from '../config/resolveConfig.js';
 import commit, { type CommitDependencies } from './commit.js';
 import { runGit } from './runGit.js';
 
@@ -15,7 +15,7 @@ export interface PushDependencies extends CommitDependencies {
 export default async function push(options: PushOptions = {}, dependencies: PushDependencies = {}): Promise<void> {
 	const git = dependencies.git ?? runGit;
 	if (options.check !== false) {
-		const config = await (dependencies.loadConfig ?? loadUserConfig)();
+		const config = await (dependencies.loadConfig ?? resolveConfig)();
 		if (config.runChecksBeforePush !== false) {
 			await (dependencies.checkProject ?? checkProject)();
 			// checkProject catches failures and communicates them through exitCode.

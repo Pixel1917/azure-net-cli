@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { migrateAppConfiguration } from '../src/migrate/appConfiguration.js';
+import { migrateAppConfiguration } from '../dist/migrate/appConfiguration.js';
 const migrate = (body) => migrateAppConfiguration(`import { createApp as make } from '@azure-net/kit';\n${body}`, 'app.ts');
 test('splits known chains in order without changing inner async hook returns', () => {
 	const result = migrate(

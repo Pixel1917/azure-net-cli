@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { componentSegments, writeComponent } from '../src/generate/ui/generateComponent.js';
+import { componentSegments, writeComponent } from '../dist/generate/ui/generateComponent.js';
 
 test('component paths are relative PascalCase paths and reject traversal', () => {
 	assert.deepEqual(componentSegments('Catalog/product-card'), ['Catalog', 'ProductCard']);

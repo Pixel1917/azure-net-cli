@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import update from '../src/init/initStructure.js';
+import update from '../dist/init/initStructure.js';
 
 test('folders-update creates only SharedKernel, adds configured boundaries repeatedly and preserves files', async () => {
 	const cwd = process.cwd();

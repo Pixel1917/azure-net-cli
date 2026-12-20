@@ -11,10 +11,10 @@ export default async function createMiddleware(): Promise<void> {
 	for (const side of ['Client', 'Server']) {
 		await writeIfNotExists(
 			path.join(root, `${side}.ts`),
-			`import type { I${side}Middleware, ${side}MiddlewareContext } from '@azure-net/kit';
+			`import type { I${side}Middleware, ${side}MiddlewareContext } from '@azure-net/kit/${side.toLowerCase()}';
 
 export class ${side}${normalized}Middleware implements I${side}Middleware {
-	 execute({ next }: ${side}MiddlewareContext): ${side === 'Client' ? 'undefined' : 'void'} {
+	execute({ next }: ${side}MiddlewareContext): ${side === 'Client' ? 'undefined' : 'void'} {
 		return next();
 	}
 }
@@ -23,13 +23,7 @@ export class ${side}${normalized}Middleware implements I${side}Middleware {
 	}
 	await updateIndexTs(root);
 	await appendBarrelExports(path.join(root, '../index.ts'), [`./${normalized}`]);
-	console.log(
-		`In src/bootstrap/index.ts, import the middleware classes from '#bootstrap/Pipelines/Middlewares' and managers from '@azure-net/kit'.
-const client = new ClientMiddlewareManager([Client${normalized}Middleware]);
-const server = new ServerMiddlewareManager([Server${normalized}Middleware]);
-// import { beforeNavigate } from '$app/navigation';
-// app.useClient(() => { beforeNavigate(navigation => client.execute(navigation)); })
-// app.useServer(async ({ event, resolve }) => { await server.execute(); return resolve(event); })
-Existing bootstrap preserved. Add these classes to existing managers if they are already configured.`
-	);
+	console.log(`In src/bootstrap/Pipelines/Managers.ts import the classes from './Middlewares/${normalized}' and register them:
+export const ClientMiddlewares = new ClientMiddlewareManager([Client${normalized}Middleware]);
+export const ServerMiddlewares = new ServerMiddlewareManager([Server${normalized}Middleware]);`);
 }

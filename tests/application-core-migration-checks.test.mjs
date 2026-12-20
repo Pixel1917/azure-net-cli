@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { planMigration, applyMigration } from '../src/migrate/migrate.js';
-import checkBoundaries from '../src/checks/checkLayerBoundaries.js';
-import { importResolver } from '../src/checks/architecture.js';
+import { planMigration, applyMigration } from '../dist/migrate/migrate.js';
+import { runCheck } from '../dist/checks/index.js';
+const checkBoundaries = () => runCheck('boundaries');
+import { importResolver } from '../dist/checks/architecture.js';
 
 test('Schema, bootstrap entry and uniquely referenced responses map to their canonical owners', () =>
 	fixture(
@@ -125,7 +126,10 @@ test('dependency checks enforce core isolation and bootstrap callers across all 
 		['other/Test.ts', '#bootstrap/Logs', false],
 		['program.js', '#bootstrap/Logs', false],
 		['routes/page.ts', '#bootstrap/Logs', true],
-		['program.ts', '#bootstrap/Logs', true],
+		['program.ts', '#bootstrap/Logs', false],
+		['hooks.server.ts', '#bootstrap/Logs', true],
+		['hooks.ts', '#bootstrap/Logs', true],
+		['hooks.client.js', '#bootstrap/Logs', true],
 		['bootstrap/Logs/index.ts', '#bootstrap/Pipelines', true],
 		['app/Contexts/Orders/Composition.ts', '#applicationCore/Services/Test', true],
 		['lib/Test.ts', '#applicationCore/Services/Test', true]
@@ -143,7 +147,7 @@ test('dependency checks enforce core isolation and bootstrap callers across all 
 				await checkBoundaries();
 				assert.equal(process.exitCode, allowed ? 0 : 1, `${file} -> ${target}`);
 				const resolve = await importResolver();
-				assert.equal(resolve(path.join(root, 'src/program.ts'), '#program'), path.join(root, 'src/program.ts'));
+				assert.equal(resolve(path.join(root, 'src/hooks.ts'), '#program'), null);
 			} finally {
 				process.chdir(previous);
 				console.log = log;

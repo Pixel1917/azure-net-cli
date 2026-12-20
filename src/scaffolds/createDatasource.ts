@@ -1,92 +1,99 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import prompts from 'prompts';
-import { writeIfNotExists, updateIndexTs } from '../utils/fileUtils.js';
+import { writeIfNotExists } from '../utils/fileUtils.js';
+import { existsFile, exportArtifacts } from '../utils/coreArtifacts.js';
 import { httpSourcePath, selectHttpSource } from '../utils/httpSources.js';
-import createResponse from './createResponse.js';
+import { promptResponse, responseContract, saveResponse } from './createResponse.js';
 import { registerDatasource } from './registerDatasource.js';
+
+type Contract = Awaited<ReturnType<typeof responseContract>>;
+
+const template = (className: string, { name, count, rawCount }: Contract) => {
+	const parameters = count === 2 ? 'TData, TMeta = unknown' : 'TData';
+	const args = count === 2 ? 'TData, TMeta' : 'TData';
+	const raw = rawCount ? `I${name}<${rawCount === 2 ? args : 'TData'}>` : 'TData';
+	const result = `${name}<${args}>`;
+	const request = className.slice(0, -'Datasource'.length) + 'Request';
+	const base = name === 'BaseResponse';
+	return `import { HttpClient, QueryBuilder${base ? ', BaseResponse' : ''} } from '@azure-net/kit/infra';
+${base ? '' : `import { ${name} } from './${name}';\n`}
+import type { HttpOptions, HttpRequestCallback, IHttpDatasource, IHttpResponse } from '@azure-net/kit/infra';
+${rawCount ? `import type { I${name} } from './${name}';\n` : ''}
+type ${request}<${args}> = HttpRequestCallback<IHttpResponse<${raw}>>;
+
+export interface I${className} extends IHttpDatasource {
+	request<${parameters}>(callback: ${request}<${args}>): Promise<${result}>;
+}
+
+export class ${className} implements I${className} {
+	readonly http: HttpClient;
+	readonly query = new QueryBuilder();
+
+	constructor(options: HttpOptions = {}) {
+		this.http = new HttpClient(options);
+	}
+
+	async request<${parameters}>(callback: ${request}<${args}>) {
+		return new ${result}(await callback(this));
+	}
+}
+`;
+};
+
+const chooseResponse = async (root: string, source: string) => {
+	let names: string[] = [];
+	try {
+		names = (await fs.readdir(root, { withFileTypes: true }))
+			.filter((file) => file.isFile() && file.name.endsWith('Response.ts'))
+			.map((file) => file.name.slice(0, -3))
+			.sort();
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+	}
+	const { choice } = await prompts({
+		type: 'select',
+		name: 'choice',
+		message: 'Response:',
+		choices: [
+			...names.map((name) => ({ title: name, value: name })),
+			{ title: 'Create response', value: true },
+			{ title: 'Use BaseResponse', value: false }
+		]
+	});
+	if (choice === undefined) return;
+	if (choice === false) return { contract: { name: 'BaseResponse', count: 1, rawCount: 0 } };
+	if (choice === true) {
+		const response = await promptResponse(source);
+		if (!response) return;
+		if (names.includes(response.name)) throw new Error('Response already exists. Select it from the list instead.');
+		return { response, contract: response.contract };
+	}
+	if (!names.includes(choice)) throw new Error('Unknown response selected.');
+	return { contract: await responseContract(root, choice) };
+};
 
 export default async function createDatasource(): Promise<void> {
 	const className = await selectHttpSource();
 	if (!className) return;
-	const responseRoot = httpSourcePath(className);
-	let responses: string[] = [];
-	try {
-		responses = (await fs.readdir(responseRoot))
-			.filter((file) => file.endsWith('Response.ts') && !file.endsWith('.d.ts'))
-			.map((file) => file.slice(0, -3));
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-	}
-	if (!responses.length) {
-		const { response: create } = await prompts({
-			type: 'confirm',
-			name: 'response',
-			message: 'Create a response for this datasource?',
-			initial: true
-		});
-		if (create === undefined) return;
-		if (create) {
-			await createResponse(className);
-			const files = await fs.readdir(responseRoot).catch((error: NodeJS.ErrnoException) => {
-				if (error.code === 'ENOENT') return [];
-				throw error;
-			});
-			responses = files.filter((file) => file.endsWith('Response.ts')).map((file) => file.slice(0, -3));
-			if (!responses.length) return;
-		}
-	}
-	let response: string | undefined;
-	if (responses.length) {
-		const answer = await prompts({
-			type: 'select',
-			name: 'responseName',
-			message: 'Select response for datasource:',
-			choices: [{ title: 'No response', value: '' }, ...responses.map((name) => ({ title: name, value: name }))]
-		});
-		if (answer.responseName === undefined) return;
-		response = answer.responseName || undefined;
-		if (response && !responses.includes(response)) throw new Error('Unknown response selected.');
-	}
-	let rawType = 'TData';
-	let resultType = 'IHttpServiceResponse<TData>';
-	let imports = '';
-	let generic = 'TData';
-	let localResultInterface = '';
-	if (response) {
-		const content = await fs.readFile(path.join(responseRoot, `${response}.ts`), 'utf8');
-		const declaration = content.match(new RegExp(`export\\s+(?:interface|type)\\s+I${response}\\s*<([^>]+)>`));
-		if (declaration) rawType = `I${response}<${declaration[1]!.includes(',') ? 'TData, TMeta' : 'TData'}>`;
-		generic = 'TData, TMeta = unknown';
-		resultType = `I${response}Result<TData, TMeta>`;
-		const hasResult = new RegExp(`export\\s+interface\\s+I${response}Result\\b`).test(content);
-		if (!hasResult)
-			localResultInterface = `interface I${response}Result<TData = unknown, TMeta = unknown> extends Pick<${response}<TData, TMeta>, keyof ${response}<TData, TMeta>> {}\n`;
-		imports = `import { ${response}${declaration ? `, type I${response}` : ''}${hasResult ? `, type I${response}Result` : ''} } from './${response}';\n`;
-	}
 	const root = httpSourcePath(className);
-	const created = await writeIfNotExists(
-		path.join(root, `Datasource.ts`),
-		`import { BaseHttpDatasource, type CreateRequestCallbackType${response ? '' : ', type IHttpServiceResponse'} } from '@azure-net/kit/infra';
-${imports}${localResultInterface}
-export interface I${className} extends Pick<BaseHttpDatasource, keyof BaseHttpDatasource> {
-	createRequest<${generic}>(callback: CreateRequestCallbackType<${rawType}>): Promise<${resultType}>;
-}
+	const file = path.join(root, 'Datasource.ts');
+	const existing = await existsFile(file);
+	const selection = existing ? undefined : await chooseResponse(root, className);
+	if (!existing && !selection) return;
 
-export class ${className} extends BaseHttpDatasource implements I${className} {
-	async createRequest<${generic}>(callback: CreateRequestCallbackType<${rawType}>): Promise<${resultType}> {
-		return ${response ? `new ${response}<TData, TMeta>(await this.createRawRequest<${rawType}>(callback))` : 'await this.createRawRequest<TData>(callback)'};
+	let provider = false;
+	const hasProvider = await existsFile(path.join(root, 'HttpProvider.ts'));
+	if (!hasProvider) {
+		const answer = await prompts({ type: 'confirm', name: 'provider', message: 'Create HttpProvider for this datasource?', initial: true });
+		if (answer.provider === undefined) return;
+		provider = answer.provider;
 	}
-}
-`
-	);
-	await updateIndexTs(root);
-	if (!created) return;
-	const { provider } = await prompts({
-		type: 'confirm',
-		name: 'provider',
-		message: 'Create HttpProvider for this datasource?',
-		initial: true
-	});
+
+	if (selection) {
+		if (selection.response) await saveResponse(root, selection.response);
+		await writeIfNotExists(file, template(className, selection.contract));
+	}
+	await exportArtifacts(root, 'Datasource', ...(hasProvider ? ['HttpProvider'] : []));
 	if (provider) await registerDatasource(className);
 }

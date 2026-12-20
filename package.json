@@ -1,9 +1,16 @@
 {
 	"name": "@azure-net/cli",
-	"version": "6.0.0-next.7",
+	"version": "7.0.0-next.0",
 	"type": "module",
 	"bin": {
-		"azure-net": "bin/azure-net.js"
+		"azure-net": "dist/index.js"
+	},
+	"types": "./dist/config/index.d.ts",
+	"exports": {
+		".": {
+			"types": "./dist/config/index.d.ts",
+			"default": "./dist/config/index.js"
+		}
 	},
 	"license": "MIT",
 	"author": "Pixel1917",
@@ -12,35 +19,40 @@
 		"registry": "https://registry.npmjs.org/"
 	},
 	"peerDependencies": {
-		"@azure-net/kit": ">=6.0.0-next.1"
+		"@azure-net/kit": "^7.0.0-next.1",
+		"@sveltejs/kit": ">=3.0.0",
+		"svelte": ">=5.57.1"
 	},
 	"dependencies": {
 		"commander": "^11",
+		"prettier": "^3.6.2",
 		"prompts": "^2",
-		"typescript": "^5",
-		"prettier": "^3.6.2"
+		"typescript": "^6.0.0"
 	},
 	"devDependencies": {
+		"@azure-net/tools": "^2.1.0",
 		"@eslint/js": "^9.31.0",
 		"@types/node": "^24.0.3",
 		"@types/prompts": "^2.4.9",
 		"env-cmd": "^11.0.0",
 		"eslint": "^9.31.0",
-		"typescript-eslint": "^8.36.0"
+		"svelte-check": "4.7.7",
+		"typescript-eslint": "^8.36.0",
+		"vite": "^8.3.1"
 	},
 	"scripts": {
-		"build": "node scripts/clean-build.mjs && tsc -p tsconfig.json && node scripts/sync-build.mjs",
+		"build": "node scripts/clean-build.mjs && tsc -p tsconfig.json && node scripts/prepare-bin.mjs",
 		"typecheck": "tsc --noEmit -p tsconfig.json",
-		"lint": "eslint \"bin/**/*.ts\" \"src/**/*.ts\"",
+		"lint": "eslint \"src/**/*.ts\"",
 		"format": "prettier --write .",
 		"test": "pnpm build && node --test tests/*.test.mjs",
-		"prepack": "pnpm build"
+		"prepack": "pnpm build",
+		"prepublishOnly": "pnpm lint && pnpm test"
 	},
-	"packageManager": "pnpm@9.13.2+sha512.88c9c3864450350e65a33587ab801acf946d7c814ed1134da4a924f6df5a2120fd36b46aab68f7cd1d413149112d53c7db3a4136624cfd00ff1846a0c6cef48a",
 	"files": [
-		"bin/*.js",
-		"src/**/*.js",
-		"dist/**/*.d.ts",
+		"dist/**/*.js",
+		"dist/config/index.d.ts",
+		"dist/config/types.d.ts",
 		"README.md"
 	],
 	"engines": {

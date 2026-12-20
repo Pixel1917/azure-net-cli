@@ -1,8 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { updateDefaultFactoryConfig } from '../scaffolds/updateDefaultFactoryConfig.js';
-import { loadUserConfig } from '../utils/loadConfig.js';
+import { prepareConfigUpdate } from '../config/updateConfig.js';
 
 const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 const marker = '# azure-net managed pre-commit v1';
@@ -41,24 +40,14 @@ interface HookState {
 	hadOriginal: boolean;
 }
 
-async function configUpdate(): Promise<{ file: string; content: string }> {
-	const cwd = process.cwd();
-	await loadUserConfig(cwd);
-	const ts = path.join(cwd, 'azure-net.config.ts');
-	const js = path.join(cwd, 'azure-net.config.js');
-	const file = (await exists(ts)) ? ts : (await exists(js)) ? js : ts;
-	const original = (await exists(file)) ? await fs.readFile(file, 'utf8') : '';
-	return { file, content: updateDefaultFactoryConfig(original, 'runChecksBeforePush', false) };
-}
-
 export async function addGitHooks(): Promise<void> {
 	const { hook, backup, state } = hookPaths();
-	const config = await configUpdate();
+	const saveConfig = await prepareConfigUpdate('runChecksBeforePush', false);
 	if (await exists(state)) {
 		const saved = JSON.parse(await fs.readFile(state, 'utf8')) as HookState;
 		if (!(await exists(hook)) || (await fs.readFile(hook, 'utf8')) !== saved.content)
 			throw new Error('Managed pre-commit was modified. Preserve or restore it before adding hooks.');
-		await fs.writeFile(config.file, config.content);
+		await saveConfig();
 		return;
 	}
 	if (await exists(backup)) throw new Error(`Existing backup preserved: ${backup}. Resolve it before installing hooks.`);
@@ -71,7 +60,7 @@ export async function addGitHooks(): Promise<void> {
 	try {
 		await fs.writeFile(hook, content, { flag: 'wx', mode: 0o755 });
 		await fs.writeFile(state, JSON.stringify({ content, hadOriginal } satisfies HookState), { flag: 'wx' });
-		await fs.writeFile(config.file, config.content);
+		await saveConfig();
 	} catch (error) {
 		if ((await exists(hook)) && (await fs.readFile(hook, 'utf8')) === content) await fs.unlink(hook);
 		if (hadOriginal && !(await exists(hook))) await fs.rename(backup, hook);

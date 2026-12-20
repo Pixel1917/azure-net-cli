@@ -1,3 +1,4 @@
+import { assertArtifactName, existsFile } from './coreArtifacts.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import prompts from 'prompts';
@@ -10,12 +11,15 @@ export const datasourceName = (value: string): string => {
 export const httpSourcePath = (name: string): string => path.join(getApplicationCorePath(), 'Http', datasourceName(name));
 export const httpSourceImport = (name: string): string => `#applicationCore/Http/${datasourceName(name)}`;
 
-export async function discoverHttpSources(): Promise<string[]> {
+export async function discoverHttpSources(readyOnly = false): Promise<string[]> {
 	try {
-		return (await fs.readdir(path.join(getApplicationCorePath(), 'Http'), { withFileTypes: true }))
+		const names = (await fs.readdir(path.join(getApplicationCorePath(), 'Http'), { withFileTypes: true }))
 			.filter((entry) => entry.isDirectory() && /^[A-Z][A-Za-z0-9]*Datasource$/.test(entry.name))
 			.map((entry) => entry.name)
 			.sort();
+		if (!readyOnly) return names;
+		const ready = await Promise.all(names.map((name) => existsFile(path.join(httpSourcePath(name), 'Datasource.ts'))));
+		return names.filter((_, i) => ready[i]);
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
 		throw error;
@@ -35,5 +39,8 @@ export async function selectHttpSource(): Promise<string | undefined> {
 		if (source !== '__new__') return datasourceName(source);
 	}
 	const { name } = await prompts({ type: 'text', name: 'name', message: 'Datasource name:', initial: 'ApiDatasource' });
-	return name === undefined ? undefined : datasourceName(String(name));
+	if (name === undefined) return;
+	const result = datasourceName(String(name));
+	assertArtifactName(result, ['HttpDatasource', 'Datasource']);
+	return result;
 }

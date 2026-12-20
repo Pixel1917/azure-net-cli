@@ -42,7 +42,7 @@ export default async function generateStore(): Promise<void> {
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
 	}
-	index += `\nimport { RegisterProvider as Register${name} } from '@azure-net/kit/delivery';
+	index += `\nimport { createProvider as Register${name} } from '@azure-net/kit/presentation';
 import { ${name} } from './${name}.svelte';
 export const use${name} = Register${name}(() => new ${name}(), { lifecycle: 'singleton' });
 `;

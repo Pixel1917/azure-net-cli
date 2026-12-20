@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { planMigration, applyMigration } from '../src/migrate/migrate.js';
-import { migrateConfig } from '../src/migrate/config.js';
-import { migrateCurrentApis } from '../src/migrate/currentApis.js';
+import { planMigration, applyMigration } from '../dist/migrate/migrate.js';
+import { migrateConfig } from '../dist/migrate/config.js';
+import { migrateCurrentApis } from '../dist/migrate/currentApis.js';
 
 async function fixture(input, run) {
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), 'migration-current-'));

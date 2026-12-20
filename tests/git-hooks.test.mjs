@@ -3,33 +3,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { registerHooks } from 'node:module';
-import ts from 'typescript';
 import prompts from 'prompts';
 
-// Test current sources without building or modifying generated JavaScript.
-registerHooks({
-	resolve(specifier, context, next) {
-		if (specifier.startsWith('.') && specifier.endsWith('.js') && context.parentURL?.includes('/src/')) {
-			return { url: new URL(specifier.replace(/\.js$/, '.ts'), context.parentURL).href, shortCircuit: true };
-		}
-		return next(specifier, context);
-	},
-	load(url, context, next) {
-		const result = next(url, context);
-		if (!url.endsWith('.ts')) return result;
-		return {
-			format: 'module',
-			source: ts.transpileModule(String(result.source), {
-				compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }
-			}).outputText,
-			shortCircuit: true
-		};
-	}
-});
 import { execFileSync, spawnSync } from 'node:child_process';
-const { addGitHooks, removeGitHooks } = await import('../src/git/hooks.ts');
-const { loadUserConfig } = await import('../src/utils/loadConfig.ts');
+const { addGitHooks, removeGitHooks } = await import('../dist/git/hooks.js');
+import { resolveConfig } from '../dist/config/resolveConfig.js';
+const { loadUserConfig } = await import('../dist/config/loadConfig.js');
 const read = (file) => fs.readFile(file, 'utf8');
 async function fixture(action) {
 	const previous = process.cwd();
@@ -130,12 +109,12 @@ test('fresh accepting hooks disables CLI push checks and detects package manager
 	fixture(async () => {
 		await fs.writeFile('package.json', JSON.stringify({ type: 'module', packageManager: 'pnpm@9.0.0' }));
 		await fs.writeFile('vite.config.ts', "import { sveltekit } from '@sveltejs/kit/vite'; export default {plugins: [sveltekit()]};");
-		const { default: installFresh } = await import('../src/install/installFresh.ts');
+		const { default: installFresh } = await import('../dist/install/installFresh.js');
 		prompts._injected = [];
 		prompts.inject([false, false, false, false, false, false, true]);
 		await installFresh();
 		assert.equal((await loadUserConfig()).runChecksBeforePush, false);
-		assert.equal((await loadUserConfig()).packageManager, 'pnpm');
+		assert.equal((await resolveConfig()).packageManager, 'pnpm');
 		assert.match(await read('.git/hooks/pre-commit'), /azure-net check project/);
 		await assert.rejects(fs.access('.git/hooks/pre-push'), { code: 'ENOENT' });
 		await assert.rejects(fs.access('node_modules'), { code: 'ENOENT' });

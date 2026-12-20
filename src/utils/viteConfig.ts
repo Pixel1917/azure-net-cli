@@ -252,33 +252,63 @@ export function readStaticAliases(content: string): Record<string, string> {
 /** Hydratable needs Svelte async mode. Preserve all unrelated literal options. */
 export function enableHydratable(content: string): string {
 	const source = parse(content);
-	const call = kitCall(source);
-	const update = (value: ts.ObjectLiteralExpression, keys: string[]): ts.ObjectLiteralExpression => {
-		const key = keys[0]!;
-		const props = [...value.properties];
-		const existing = props.find((p) => name(p.name) === key);
-		if (existing && !ts.isPropertyAssignment(existing))
-			throw new Error(`Cannot safely configure ${keys.join('.')}. Use literal compilerOptions.`);
-		if (props.some(ts.isSpreadAssignment))
-			throw new Error('Cannot safely enable async mode in spread options. Set compilerOptions.experimental.async: true manually.');
-		const next =
-			keys.length === 1
-				? ts.factory.createTrue()
-				: update(
-						existing ? object((existing as ts.PropertyAssignment).initializer, source) : ts.factory.createObjectLiteralExpression(),
-						keys.slice(1)
-					);
-		const index = props.findIndex((p) => name(p.name) === key);
-		const property = ts.factory.createPropertyAssignment(key, next);
-		if (index === -1) props.push(property);
-		else props[index] = property;
-		return ts.factory.createObjectLiteralExpression(props, true);
+	const insert = (node: ts.ObjectLiteralExpression, keys: string[]): string => {
+		const [key, ...rest] = keys;
+		if (node.properties.some((p) => ts.isSpreadAssignment(p) || (p.name && ts.isComputedPropertyName(p.name))))
+			throw new Error('Cannot safely edit dynamic options. Set compilerOptions.experimental.async: true manually.');
+		const matches = node.properties.filter((p) => name(p.name) === key);
+		const prop = matches[0];
+		if (!prop) {
+			const position = node.getStart(source) + 1;
+			const value = rest.reduceRight((inner, field) => `{ ${field}: ${inner} }`, 'true' as string);
+			return content.slice(0, position) + ` ${key}: ${value}${node.properties.length ? ',' : ''} ` + content.slice(position);
+		}
+		if (matches.length !== 1 || !ts.isPropertyAssignment(prop)) throw new Error('Ambiguous compiler options: ' + key);
+		if (rest.length) return insert(object(prop.initializer, source), rest);
+		if (prop.initializer.kind === ts.SyntaxKind.TrueKeyword) return content;
+		throw new Error('Kit requires compilerOptions.experimental.async: true. Review your existing async setting first.');
 	};
-	const options = call.arguments[0] ? object(call.arguments[0], source) : ts.factory.createObjectLiteralExpression();
-	const updated = update(options, ['compilerOptions', 'experimental', 'async']);
-	return (
-		content.slice(0, call.getStart(source)) +
-		`${call.expression.getText(source)}(${ts.createPrinter().printNode(ts.EmitHint.Expression, updated, source)})` +
-		content.slice(call.end)
-	);
+	const keys = ['compilerOptions', 'experimental', 'async'];
+
+	const call = kitCall(source);
+	if (call.arguments.length > 1) throw new Error('Cannot safely edit sveltekit() options.');
+	if (call.arguments[0]) return insert(object(call.arguments[0], source), keys);
+	return content.slice(0, call.end - 1) + '{ compilerOptions: { experimental: { async: true } } }' + content.slice(call.end - 1);
+}
+
+export function bundleKitForSsr(content: string): string {
+	const source = parse(content);
+	const exported = source.statements.find(ts.isExportAssignment);
+	if (!exported) throw new Error('Expected a default export in vite.config.');
+	const expression = exported.expression;
+	const root =
+		ts.isCallExpression(expression) && expression.expression.getText(source) === 'defineConfig' ? expression.arguments[0] : expression;
+	if (!root) throw new Error('Expected Vite options in defineConfig().');
+	const get = (node: ts.ObjectLiteralExpression, key: string) => {
+		const props = node.properties.filter((p) => name(p.name) === key);
+		if (
+			props.length > 1 ||
+			node.properties.some((p) => ts.isSpreadAssignment(p) || (p.name && ts.isComputedPropertyName(p.name))) ||
+			(props[0] && !ts.isPropertyAssignment(props[0]))
+		)
+			throw new Error('Cannot safely edit dynamic Vite options. Add @azure-net/kit to ssr.noExternal manually.');
+		return props[0] && ts.isPropertyAssignment(props[0]) ? props[0].initializer : undefined;
+	};
+	const prepend = (node: ts.ObjectLiteralExpression | ts.ArrayLiteralExpression, value: string) => {
+		const pos = node.getStart(source) + 1;
+		const items = ts.isObjectLiteralExpression(node) ? node.properties : node.elements;
+		return content.slice(0, pos) + value + (items.length ? ', ' : '') + content.slice(pos);
+	};
+	const options = object(root, source);
+	const ssr = get(options, 'ssr');
+	if (!ssr) return prepend(options, "ssr: { noExternal: ['@azure-net/kit'] }");
+	const settings = object(ssr, source);
+	const list = get(settings, 'noExternal');
+	if (!list) return prepend(settings, "noExternal: ['@azure-net/kit']");
+	const matches = (item: ts.Node) => ts.isStringLiteral(item) && item.text === '@azure-net/kit';
+	if (list.kind === ts.SyntaxKind.TrueKeyword || matches(list)) return content;
+	if (ts.isArrayLiteralExpression(list)) return list.elements.some(matches) ? content : prepend(list, "'@azure-net/kit'");
+	if (ts.isStringLiteral(list) || ts.isRegularExpressionLiteral(list))
+		return content.slice(0, list.getStart(source)) + `[${list.getText(source)}, '@azure-net/kit']` + content.slice(list.end);
+	throw new Error('Add @azure-net/kit to ssr.noExternal manually before installing.');
 }

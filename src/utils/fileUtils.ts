@@ -1,5 +1,6 @@
 import fs from 'fs/promises';
 import path from 'path';
+import ts from 'typescript';
 
 export async function writeIfNotExists(filepath: string, content: string): Promise<boolean> {
 	await fs.mkdir(path.dirname(filepath), { recursive: true });
@@ -21,8 +22,15 @@ export async function appendBarrelExports(filepath: string, sources: string[]): 
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
 	}
-	const additions = sources
-		.filter((source) => !content.includes("from '" + source + "'") && !content.includes('from "' + source + '"'))
+	const exports = new Set<string>();
+	if (content) {
+		for (const statement of ts.createSourceFile(filepath, content, ts.ScriptTarget.Latest).statements) {
+			if (ts.isExportDeclaration(statement) && statement.moduleSpecifier && ts.isStringLiteral(statement.moduleSpecifier))
+				exports.add(statement.moduleSpecifier.text.replace(/\.js$/, ''));
+		}
+	}
+	const additions = [...new Set(sources)]
+		.filter((source) => !exports.has(source.replace(/\.js$/, '')))
 		.map((source) => 'export * from ' + JSON.stringify(source) + ';');
 	if (!additions.length && content.trim()) return;
 	await fs.mkdir(path.dirname(filepath), { recursive: true });

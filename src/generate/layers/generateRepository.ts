@@ -1,1 +1,1 @@
-export { default } from '../module/generateRepository.js';
+export { default } from '../repository/generateRepository.js';

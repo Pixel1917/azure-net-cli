@@ -2,7 +2,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import prompts from 'prompts';
 import ts from 'typescript';
-import { selectAggregate, resolveDomainRootPath, selectContext } from './repositoryModuleShared.js';
+import { selectAggregate, selectContext } from '../../utils/architecture.js';
+import { resolveDomainRootPath } from '../repository/RepositoryNames.js';
 
 type InterfaceDeclaration = {
 	name: string;

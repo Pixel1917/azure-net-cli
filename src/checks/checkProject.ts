@@ -1,51 +1,51 @@
 import { execSync } from 'node:child_process';
 import fs from 'node:fs/promises';
-import path from 'node:path';
-import { loadUserConfig } from '../utils/loadConfig.js';
-import checkInternal from './checkInternal.js';
+import { resolveConfig } from '../config/resolveConfig.js';
+import { analyze, report, type CheckOptions } from './core/CheckRunner.js';
 
-type PackageManager = 'pnpm' | 'npm' | 'yarn' | 'bun';
-
-const isPackageManager = (value: unknown): value is PackageManager =>
-	typeof value === 'string' && ['pnpm', 'npm', 'yarn', 'bun'].includes(value);
-
-const runScript = (manager: PackageManager, script: string): void => {
-	const command = `${manager} run ${script}`;
-	console.log(`\n▶ Running: ${command}`);
-	execSync(command, { stdio: 'inherit' });
-};
-
-const runInternalChecks = async (): Promise<void> => {
-	console.log('\n▶ Running: azure-net check internal');
-	process.exitCode = 0;
-	await checkInternal();
-	if ((process.exitCode ?? 0) !== 0) {
-		throw new Error('azure-net check internal failed');
-	}
-};
-
-export default async function checkProject(): Promise<void> {
-	const config = await loadUserConfig();
-	const manager = config.packageManager;
-
-	if (!isPackageManager(manager)) {
-		console.error('❌ packageManager is missing or invalid in azure-net.config.ts/js. Use one of: bun, pnpm, npm, yarn');
-		process.exitCode = 1;
-		return;
-	}
-
+export default async function checkProject(options: CheckOptions & { test?: boolean; build?: boolean } = {}): Promise<void> {
+	const result: Awaited<ReturnType<typeof analyze>> = { rules: [], files: 0, issues: [], durationMs: 0 };
+	const start = performance.now();
 	try {
-		const pkg = JSON.parse(await fs.readFile(path.join(process.cwd(), 'package.json'), 'utf8'));
-		// Pre-commit must not implicitly run the commonly mutating `format` script.
-		// Projects opting into format:check must keep that script read-only, like lint/check.
-		if (typeof pkg.scripts?.['format:check'] === 'string' && pkg.scripts['format:check'].trim()) runScript(manager, 'format:check');
-		else console.log('Skipping formatting: no format:check script. Add a read-only format:check script (for example, prettier --check .).');
-		await runInternalChecks();
-		runScript(manager, 'lint');
-		runScript(manager, 'check');
-		console.log('\n✅ Project checks passed.');
+		const { packageManager } = await resolveConfig();
+		const { scripts = {} } = JSON.parse(await fs.readFile('package.json', 'utf8'));
+		const has = (name: string) => typeof scripts[name] === 'string' && scripts[name].trim();
+		const run = (name: string) => {
+			const command = packageManager + ' run ' + name;
+			if (!options.json) console.log(command);
+			execSync(command, { stdio: options.json ? ['ignore', 2, 2] : 'inherit' });
+		};
+		if (has('format:check')) run('format:check');
+		else if (!options.json) console.log('Skipping formatting: no format:check script.');
+		Object.assign(result, await analyze());
+		if (!has('lint'))
+			result.issues.push({
+				rule: 'project',
+				file: 'package.json',
+				line: 1,
+				message: 'Skipping lint: no lint script.',
+				severity: 'warning'
+			});
+		for (const script of ['check', ...(options.test ? ['test'] : []), ...(options.build ? ['build'] : [])]) {
+			if (!has(script))
+				result.issues.push({
+					rule: 'project',
+					file: 'package.json',
+					line: 1,
+					message: 'Missing required package.json script: ' + script,
+					severity: 'error'
+				});
+		}
+		if (!result.issues.some((i) => i.severity === 'error' || options.strict)) {
+			if (has('lint')) run('lint');
+			run('check');
+			if (options.test) run('test');
+			if (options.build) run('build');
+		}
 	} catch (error) {
-		console.error(`\n❌ Project checks failed: ${error instanceof Error ? error.message : String(error)}`);
-		process.exitCode = 1;
+		result.issues.push({ rule: 'project', file: 'package.json', line: 1, message: String(error), severity: 'error' });
 	}
+	result.rules.push('project');
+	result.durationMs = Math.round(performance.now() - start);
+	report(result, options);
 }

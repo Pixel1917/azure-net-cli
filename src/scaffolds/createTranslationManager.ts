@@ -3,7 +3,7 @@ import path from 'node:path';
 import prompts from 'prompts';
 import { toPascalCase } from '../utils/contextUtils.js';
 import { writeIfNotExists, appendBarrelExports } from '../utils/fileUtils.js';
-import { getLocalizationPath, getSharedState } from '../utils/sharedFoundation.js';
+import { getBootstrapPath } from '../utils/architecture.js';
 
 const parseLocales = (rawLocales: string): string[] => {
 	const parsed = String(rawLocales ?? '')
@@ -17,22 +17,20 @@ const parseLocales = (rawLocales: string): string[] => {
 
 const createTranslationManagerTemplate = (defaultLocale: string): string => `import { messages } from './Locales';
 import { TranslationManager as KitTranslationManager } from '@azure-net/kit/i18n';
-import type { Path } from '@azure-net/kit/i18n';
+import type { InferLocales, InferTranslationKeys, InferTranslationParam } from '@azure-net/kit/i18n';
 
 // bootstrap/index.ts: app.useTranslations(TranslationManager)
 export const TranslationManager = new KitTranslationManager({
 \tmessages,
-\tinitLang: '${defaultLocale}',
-\tinitLangFromAcceptLanguage: true,
+\tdefaultLocale: '${defaultLocale}',
+\tdetectLocale: true,
 \tcookieName: 'current-language'
 });
 
-type MessagesList = Awaited<ReturnType<(typeof messages)[keyof typeof messages]>>;
-type TranslationExtended = { key: MessageKeys | string; vars?: Record<string, unknown> };
-
-export type MessageKeys = Path<MessagesList>;
-export type TranslationParam = MessageKeys | string | TranslationExtended;
-export type AvailableLocales = keyof typeof messages;
+export const { t } = TranslationManager;
+export type MessageKeys = InferTranslationKeys<typeof TranslationManager>;
+export type TranslationParam = InferTranslationParam<typeof TranslationManager>;
+export type AvailableLocales = InferLocales<typeof TranslationManager>;
 `;
 
 const createLocalesIndexTemplate = (locales: string[]): string => {
@@ -62,8 +60,7 @@ export default async function createTranslationManager(): Promise<void> {
 
 	const selectedDefaultLocale = String(defaultLocale ?? locales[0] ?? 'en');
 
-	const { sharedContext } = await getSharedState();
-	const translationRoot = getLocalizationPath(sharedContext.name);
+	const translationRoot = path.join(getBootstrapPath(), 'Localization');
 	const localesRoot = path.join(translationRoot, 'Locales');
 	await fs.mkdir(localesRoot, { recursive: true });
 

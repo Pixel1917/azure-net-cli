@@ -5,8 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import ts from 'typescript';
-import { migrateAsyncHelpers, migratePresenterSource } from '../src/migrate/presenters.js';
-import { planMigration, applyMigration } from '../src/migrate/migrate.js';
+import { migrateAsyncHelpers, migratePresenterSource } from '../dist/migrate/presenters.js';
+import { planMigration, applyMigration } from '../dist/migrate/migrate.js';
 
 const source = `import { AppPresenter } from '#platform/Foundation/Presenter';
 import { ApplicationProvider } from '#platform/Foundation/DI';
@@ -144,7 +144,7 @@ test('upgrades an already migrated architecture, rewrites consumers and does not
 });
 
 test('custom dependencies keep identity and helper error types without presenter factories', async () => {
-	const { inspectFactories, replaceFactory } = await import('../src/migrate/presenterFactories.js');
+	const { inspectFactories, replaceFactory } = await import('../dist/migrate/presenterFactories.js');
 	const factory = `import {createPresenterFactory, createAsyncHelpers} from '@azure-net/kit/delivery';
  import {notify} from 'ui';
  export const {createAsyncResource, createAsyncAction} = createAsyncHelpers<{apiStatus?:number}>();
@@ -197,7 +197,7 @@ test('custom dependencies keep identity and helper error types without presenter
 });
 
 test('factory analysis rejects opaque spreads, accessors and custom overrides', async () => {
-	const { inspectFactories } = await import('../src/migrate/presenterFactories.js');
+	const { inspectFactories } = await import('../dist/migrate/presenterFactories.js');
 	for (const config of ['{...unknown}', '{get notify(){return fn;}}']) {
 		assert.deepEqual(
 			inspectFactories(
@@ -243,7 +243,7 @@ test('local injections and explicit factory generics are not silently discarded'
 });
 
 test('generated custom dependency classes pass strict TypeScript checking', async () => {
-	const { inspectFactories, replaceFactory } = await import('../src/migrate/presenterFactories.js');
+	const { inspectFactories, replaceFactory } = await import('../dist/migrate/presenterFactories.js');
 	const factory = `import {createPresenterFactory,createAsyncHelpers} from '@azure-net/kit/delivery';
  export const {createAsyncResource}=createAsyncHelpers<{status?:number}>();
  export const AppPresenter=createPresenterFactory({createAsyncResource,notify:()=>((value:string)=>value)});`;
@@ -313,7 +313,7 @@ test('same-file references migrate but local shadows remain untouched', () => {
 });
 
 test('repairs presenters when a previous migration already flattened async helpers', async () => {
-	const { inspectFactories } = await import('../src/migrate/presenterFactories.js');
+	const { inspectFactories } = await import('../dist/migrate/presenterFactories.js');
 	const factory = migrateAsyncHelpers(
 		`import {createPresenterFactory,createAsyncHelpers} from '@azure-net/kit/delivery';
  export const {createAsyncResource}=createAsyncHelpers<{code:string}>();

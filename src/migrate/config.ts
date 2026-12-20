@@ -21,6 +21,12 @@ export function migrateConfig(input: string, boundaries: string[]) {
 			changed = true;
 			return [];
 		}
+		if (name(p) === 'defaultSchemaFactory' && ts.isPropertyAssignment(p)) {
+			changed = true;
+			return names.includes('defaultValidator')
+				? []
+				: [ts.factory.updatePropertyAssignment(p, ts.factory.createIdentifier('defaultValidator'), p.initializer)];
+		}
 		if (!canonical && name(p) === 'presentationWorkspaces' && ts.isPropertyAssignment(p)) {
 			changed = true;
 			return [ts.factory.updatePropertyAssignment(p, ts.factory.createIdentifier('appBoundaries'), p.initializer)];

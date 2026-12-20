@@ -3,35 +3,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { registerHooks } from 'node:module';
-import ts from 'typescript';
 import prompts from 'prompts';
 
-// Test current sources without building or modifying generated JavaScript.
-registerHooks({
-	resolve(specifier, context, next) {
-		if (specifier.startsWith('.') && specifier.endsWith('.js') && context.parentURL?.includes('/src/')) {
-			return { url: new URL(specifier.replace(/\.js$/, '.ts'), context.parentURL).href, shortCircuit: true };
-		}
-		return next(specifier, context);
-	},
-	load(url, context, next) {
-		const result = next(url, context);
-		if (!url.endsWith('.ts')) return result;
-		return {
-			format: 'module',
-			source: ts.transpileModule(String(result.source), {
-				compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }
-			}).outputText,
-			shortCircuit: true
-		};
-	}
-});
-const { mergeAliasesInSvelteConfig } = await import('../src/init/initAliases.ts');
-const { default: initStructure } = await import('../src/init/initStructure.ts');
-const { initializeConfigDefaults, loadUserConfig } = await import('../src/utils/loadConfig.ts');
+const { mergeAliasesInSvelteConfig } = await import('../dist/init/initAliases.js');
+const { default: initStructure } = await import('../dist/init/initStructure.js');
+import { initializeConfig } from '../dist/config/updateConfig.js';
+import { loadUserConfig } from '../dist/config/loadConfig.js';
+import { resolveConfig } from '../dist/config/resolveConfig.js';
 const { ARCHITECTURE_ALIASES, selectWorkspace, selectScope, selectContext, discoverContexts } =
-	await import('../src/utils/architecture.ts');
+	await import('../dist/utils/architecture.js');
 
 const read = (file) => fs.readFile(file, 'utf8');
 async function fixture(action) {
@@ -84,13 +64,13 @@ for (const extension of ['ts', 'js']) {
 				file,
 				`// user configuration\nconst config = { contexts: ['legacy'], sharedAlias: '$old', custom: { enabled: true }, groupRoutesFunc: (name${extension === 'ts' ? ': string' : ''}) => name.toUpperCase() }${typed};\nexport default config;\n`
 			);
-			await initializeConfigDefaults();
+			await initializeConfig();
 			const once = await read(file);
-			await initializeConfigDefaults();
+			await initializeConfig();
 			assert.equal(await read(file), once);
 			assert.ok(once.includes('// user configuration'));
 			const config = await loadUserConfig();
-			assert.equal(config.runChecksBeforePush, true);
+			assert.equal((await resolveConfig()).runChecksBeforePush, true);
 			assert.deepEqual(config.contexts, ['legacy']);
 			assert.equal(config.sharedAlias, '$old');
 			assert.deepEqual(config.custom, { enabled: true });
@@ -103,20 +83,20 @@ test('explicit false and true defaults remain byte-for-byte unchanged', () =>
 		for (const enabled of [false, true]) {
 			const content = `export default { runChecksBeforePush: ${enabled}, custom: 42 };\n`;
 			await fs.writeFile('azure-net.config.ts', content);
-			await initializeConfigDefaults();
+			await initializeConfig();
 			assert.equal(await read('azure-net.config.ts'), content);
 		}
 	}));
 
-test('object default insertion preserves trailing comments and is idempotent', () =>
+test('resolving defaults preserves trailing comments and is idempotent', () =>
 	fixture(async () => {
 		await fs.writeFile('azure-net.config.js', 'export default { custom: 42 // keep this\n};');
-		await initializeConfigDefaults();
+		await initializeConfig();
 		const once = await read('azure-net.config.js');
-		await initializeConfigDefaults();
+		await initializeConfig();
 		assert.equal(await read('azure-net.config.js'), once);
 		assert.match(once, /\/\/ keep this/);
-		assert.deepEqual(await loadUserConfig(), { custom: 42, runChecksBeforePush: true });
+		assert.deepEqual(await loadUserConfig(), { custom: 42 });
 	}));
 
 test('invalid configuration fails without changing the source', () =>
@@ -126,10 +106,10 @@ test('invalid configuration fails without changing the source', () =>
 			'export default [];',
 			'export const value = {};',
 			'export default { runChecksBeforePush: "yes" };',
-			'export default { presentationWorkspaces: ["../Escape"] };'
+			'export default { appBoundaries: ["../Escape"] };'
 		]) {
 			await fs.writeFile('azure-net.config.ts', content);
-			await assert.rejects(initializeConfigDefaults(), /Unable to load .*azure-net.config.ts/);
+			await assert.rejects(initializeConfig(), /Unable to load .*azure-net.config.ts/);
 			assert.equal(await read('azure-net.config.ts'), content);
 		}
 	}));
@@ -146,25 +126,25 @@ test('fresh initialization is idempotent and ignores legacy contexts', () =>
 		await fs.access('src/app/Contexts/SharedKernel/Contracts');
 		await fs.access('src/app/ApplicationCore');
 		await fs.access('src/app/Presentation/Shared/Ui');
-		assert.equal((await loadUserConfig()).runChecksBeforePush, true);
+		assert.equal((await resolveConfig()).runChecksBeforePush, true);
 	}));
 
 test('empty Presentation seeds config workspaces once, always adding Shared', () =>
 	fixture(async () => {
 		await fs.mkdir('src/app/Presentation', { recursive: true });
-		await fs.writeFile('azure-net.config.ts', "export default { presentationWorkspaces: ['AdminTools'] };\n");
+		await fs.writeFile('azure-net.config.ts', "export default { appBoundaries: ['AdminTools'] };\n");
 		await initStructure();
 		assert.deepEqual(await fs.readdir('src/app/Presentation'), ['AdminTools', 'Shared']);
-		await fs.writeFile('azure-net.config.ts', "export default { presentationWorkspaces: ['Later'], runChecksBeforePush: false };\n");
+		await fs.writeFile('azure-net.config.ts', "export default { appBoundaries: ['Later'], runChecksBeforePush: false };\n");
 		await initStructure();
 		assert.deepEqual(await fs.readdir('src/app/Presentation'), ['AdminTools', 'Later', 'Shared']);
-		assert.equal((await loadUserConfig()).runChecksBeforePush, false);
+		assert.equal((await resolveConfig()).runChecksBeforePush, false);
 	}));
 
 test('existing flat Presentation is not converted by config workspaces', () =>
 	fixture(async () => {
 		await fs.mkdir('src/app/Presentation/Ui', { recursive: true });
-		await fs.writeFile('azure-net.config.js', "export default { presentationWorkspaces: ['Admin'] };");
+		await fs.writeFile('azure-net.config.js', "export default { appBoundaries: ['Admin'] };");
 		await initStructure();
 		assert.deepEqual(await fs.readdir('src/app/Presentation'), ['Admin', 'Shared', 'Ui']);
 		prompts.inject(['Admin']);
@@ -178,26 +158,10 @@ test('existing flat Presentation is not converted by config workspaces', () =>
 
 test('missing config initializes defaults and context prompts create Pascal names', () =>
 	fixture(async () => {
-		await initializeConfigDefaults();
-		assert.deepEqual(await loadUserConfig(), { appBoundaries: ['Public'], runChecksBeforePush: true });
+		await initializeConfig();
+		assert.deepEqual(await loadUserConfig(), { appBoundaries: ['Public'] });
 		prompts.inject(['__create__', 'sales-orders']);
 		assert.equal(await selectContext(), 'SalesOrders');
-		assert.deepEqual(await discoverContexts(), ['SalesOrders', 'SharedKernel']);
-		await fs.access('src/app/Contexts/SalesOrders');
+		assert.deepEqual(await discoverContexts(), []);
+		await assert.rejects(fs.access('src/app/Contexts'), { code: 'ENOENT' });
 	}));
-
-const { configureAzureNetPlugin } = await import('../src/init/initEdges.ts');
-for (const input of [
-	'export default {plugins: [sveltekit()]};',
-	"import { edgesPlugin as edges } from '@azure-net/kit/edges/plugin'; export default {plugins: [sveltekit(), edges()]};",
-	"import { AzureNetPlugin as azure } from '@azure-net/kit/plugin'; export default {plugins: [sveltekit(), azure()]};",
-	'export default {plugins: [sveltekit() // preserve comment\n]};'
-])
-	test('plugin configuration is idempotent and uses the current kit export: ' + input.slice(0, 45), () => {
-		const result = configureAzureNetPlugin("import { sveltekit } from '@sveltejs/kit/vite';\n" + input);
-		assert.match(result, /async: true/);
-		assert.equal(configureAzureNetPlugin(result), result);
-		assert.doesNotMatch(result, /kit\/edges\/plugin/);
-		assert.match(result, /kit\/plugin/);
-		assert.equal(ts.transpileModule(result, { reportDiagnostics: true }).diagnostics.length, 0);
-	});

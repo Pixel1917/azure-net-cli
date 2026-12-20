@@ -5,13 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import ts from 'typescript';
 import prompts from 'prompts';
-import generatePresenter, {
+import generatePresenter from '../dist/generate/presenter/generatePresenter.js';
+import { normalizeTypeImports } from '../dist/generate/validator/ValidatorTemplates.js';
+import {
 	parseProviderInfo,
 	parseUseCasesInfo,
 	parseRepositoryInterfaceMethods,
-	parseRepositoryHttpMethods,
-	normalizeTypeImports
-} from '../src/generate/module/generatePresenter.js';
+	parseRepositoryHttpMethods
+} from '../dist/generate/presenter/PresenterSource.js';
 
 const provider = `import { OrdersUseCases as OrderService } from '#contexts/Orders/Application/UseCases';
 export const ApplicationProvider = CreateDiContainer('ApplicationProvider', {
@@ -74,14 +75,14 @@ test('presenter class uses usecase interface; scope index binds the context', as
 		await write('src/app/Contexts/Orders/Order/Infrastructure/Repositories/OrdersRepository.ts', repository);
 		await write('src/app/Contexts/Orders/Order/Domain/Ports/OrdersRepository.ts', repoInterface);
 		await fs.mkdir('src/app/Presentation/Admin/Scopes', { recursive: true });
-		prompts.inject(['', 'Admin', '__create__', 'order-checkout', false]);
+		prompts.inject(['', 'Admin', '__create__', 'order-checkout', 'actions', false]);
 		await generatePresenter({ contextName: 'Orders', aggregateName: 'Order', useCasesName: 'OrdersUseCases' });
 		assert.equal(process.exitCode, oldExit);
 		const generated = await fs.readFile('src/app/Presentation/Admin/Scopes/OrderCheckout/OrdersPresenter.ts', 'utf8');
 		const index = await fs.readFile('src/app/Presentation/Admin/Scopes/OrderCheckout/index.ts', 'utf8');
 		assert.match(index, /resolve\(\)\.Orders/);
 		assert.match(generated, /export class OrdersPresenter/);
-		assert.match(index, /export const useOrdersPresenter = RegisterOrdersPresenter/);
+		assert.match(index, /export const useOrdersPresenter = createProvider/);
 		assert.match(generated, /constructor\(private readonly useCases: IOrdersUseCases\)/);
 		assert.doesNotMatch(generated, /createAsyncHelpers|AppPresenter|createPresenterFactory/);
 		assert.match(generated, /this\.useCases\.update\(pathParam, request\)/);
@@ -105,7 +106,7 @@ test('store generation puts class and request-safe singleton binding in scope St
 	process.chdir(dir);
 	try {
 		await fs.mkdir('src/app/Presentation/Public/Scopes', { recursive: true });
-		const { default: generateStore } = await import('../src/generate/module/generateStore.js');
+		const { default: generateStore } = await import('../dist/generate/module/generateStore.js');
 		prompts.inject(['Public', '__create__', 'Identity', 'AccountStore']);
 		await generateStore();
 		const store = 'src/app/Presentation/Public/Scopes/Identity/Stores/AccountStore.svelte.ts';

@@ -3,31 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { registerHooks } from 'node:module';
-import ts from 'typescript';
-// Test current sources without building or modifying generated JavaScript.
-registerHooks({
-	resolve(specifier, context, next) {
-		if (specifier.startsWith('.') && specifier.endsWith('.js') && context.parentURL?.includes('/src/')) {
-			return { url: new URL(specifier.replace(/\.js$/, '.ts'), context.parentURL).href, shortCircuit: true };
-		}
-		return next(specifier, context);
-	},
-	load(url, context, next) {
-		const result = next(url, context);
-		if (!url.endsWith('.ts')) return result;
-		return {
-			format: 'module',
-			source: ts.transpileModule(String(result.source), {
-				compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }
-			}).outputText,
-			shortCircuit: true
-		};
-	}
-});
-const { mergeKitViteConfig, formatConfig, configureKitProject, readStaticAliases } = await import('../src/utils/viteConfig.ts');
-const { registerDatasource } = await import('../src/scaffolds/registerDatasource.ts');
-const { default: installFresh } = await import('../src/install/installFresh.ts');
+const { mergeKitViteConfig, formatConfig, configureKitProject, readStaticAliases } = await import('../dist/utils/viteConfig.js');
+const { registerDatasource } = await import('../dist/scaffolds/registerDatasource.js');
+const { default: installFresh } = await import('../dist/install/installFresh.js');
 import prompts from 'prompts';
 const aliases = { '#contexts': './src/app/Contexts' };
 const vite =
@@ -122,14 +100,14 @@ test('fresh install optionally creates HttpProvider and preserves existing regis
 		const dir = 'src/app/ApplicationCore/Http/ApiDatasource';
 		const output = await fs.readFile(`${dir}/HttpProvider.ts`, 'utf8');
 		assert.match(output, /ApiDatasource: \(\) => new ApiDatasource/);
-		assert.match(output, /CreateServiceContainer/);
+		assert.match(output, /new CompositionRoot/);
 		assert.deepEqual((await fs.readdir(dir)).sort(), ['Datasource.ts', 'HttpProvider.ts', 'index.ts']);
 		await fs.writeFile(`${dir}/HttpProvider.ts`, '// user-owned DI');
 		await registerDatasource('ApiDatasource');
 		await registerDatasource('AnotherDatasource');
 		assert.match(
 			await fs.readFile('src/app/ApplicationCore/Http/AnotherDatasource/HttpProvider.ts', 'utf8'),
-			/CreateServiceContainer\('AnotherDatasourceHttpProvider'/
+			/key: 'AnotherDatasourceHttpProvider'/
 		);
 		assert.equal(await fs.readFile(`${dir}/HttpProvider.ts`, 'utf8'), '// user-owned DI');
 		await assert.rejects(fs.access('svelte.config.js'));

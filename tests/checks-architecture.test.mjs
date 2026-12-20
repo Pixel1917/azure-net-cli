@@ -5,18 +5,19 @@ import os from 'node:os';
 import path from 'node:path';
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
-import boundaries from '../src/checks/checkLayerBoundaries.js';
-import layers from '../src/checks/checkLayerImports.js';
-import folders from '../src/checks/checkFoldersStructure.js';
-import domain from '../src/checks/checkDomain.js';
-import imports from '../src/checks/checkImports.js';
-import internal from '../src/checks/checkInternal.js';
-import presenters from '../src/checks/checkPresenterNames.js';
-import providerNames from '../src/checks/checkProviderNames.js';
-import providerGraph from '../src/checks/checkProviderGraph.js';
-import hooks from '../src/checks/checkHooks.js';
-import project from '../src/checks/checkProject.js';
-import { dependencies } from '../src/checks/architecture.js';
+import { checkProject as project, checkInternal as internal, runCheck } from '../dist/checks/index.js';
+const rule = (name) => () => runCheck(name);
+const boundaries = rule('boundaries'),
+	layers = boundaries,
+	folders = rule('structure'),
+	imports = rule('imports'),
+	functions = rule('functions'),
+	presenters = rule('presentation'),
+	scopeStructure = presenters,
+	providerGraph = rule('composition'),
+	hooks = rule('runtime'),
+	domain = rule('domain');
+import { dependencies } from '../dist/checks/architecture.js';
 
 async function fixture(run) {
 	const cwd = process.cwd();
@@ -39,6 +40,8 @@ async function fixture(run) {
 			'app/Contexts/SharedKernel/Domain'
 		])
 			await fs.mkdir(path.join(root, 'src', folder), { recursive: true });
+		for (const dir of ['', '/Enums', '/Ports', '/Resources', '/DTO', '/DTO/Commands', '/DTO/Queries'])
+			await write('src/app/Contexts/Orders/Order/Domain' + dir + '/index.ts', 'export {};');
 		await run(write);
 	} finally {
 		process.chdir(cwd);
@@ -62,6 +65,108 @@ async function check(fn, fails = false) {
 		process.exitCode = 0;
 	}
 }
+
+test('function declarations are forbidden globally, including nested declarations; callbacks and types are allowed', () =>
+	fixture(async (write) => {
+		const file = 'src/lib/Helpers.ts';
+		for (const code of [
+			'export function run() {}',
+			'export default function() {}',
+			'async function run() {}',
+			'function* run() {}',
+			'const run = () => { function nested() {} };'
+		]) {
+			await write(file, code);
+			assert.match(await check(functions, true), /Function declarations are forbidden/);
+		}
+		await write(
+			file,
+			`export const run = () => 1; [1].map(function (value) { return value; });
+declare function external(): void;
+type Callback = () => void;
+class Helper { run() {} callback = () => 1; }`
+		);
+		await check(functions);
+	}));
+
+test('contexts and scopes reject free functions even alongside classes and inside indexes', () =>
+	fixture(async (write) => {
+		for (const file of [
+			'src/app/Contexts/Orders/Composition.ts',
+			'src/app/Presentation/Admin/Scopes/Identity/index.ts',
+			'src/app/Presentation/Shared/Scopes/Identity/Helpers/Helper.ts',
+			'src/app/Presentation/Scopes/Identity/Stores/Store.ts'
+		]) {
+			for (const code of [
+				'const helper = () => 1;',
+				'export default () => 1;',
+				'const helper = ((() => 1) satisfies Function);',
+				'const helper = function () {};'
+			]) {
+				await write(file, `class Example {}\n${code}`);
+				assert.match(await check(functions, true), /standalone functions/);
+			}
+			await write(
+				file,
+				`export class Helper { run() { const local = () => 1; return local(); } callback = () => 1; }
+export const useHelper = RegisterProvider(() => new Helper());
+export const Root = new CompositionRoot({ register: () => ({ Helper: () => new Helper() }) });
+export const handlers = {
+  run: () => 1,
+  method() { return 1; },
+  legacy: function () { return 1; },
+  nested: { async run() { return 1; }, wrapped: ((() => 1) satisfies Function) }
+};
+[1].map(function (value) { return value; });`
+			);
+			await check(functions);
+		}
+		await check(domain);
+	}));
+
+test('scope roots accept only presenter classes and index.ts, including non-code files', () =>
+	fixture(async (write) => {
+		for (const root of [
+			'src/app/Presentation/Public/Scopes/Site',
+			'src/app/Presentation/Shared/Scopes/Site',
+			'src/app/Presentation/Scopes/Site'
+		]) {
+			await write(
+				`${root}/index.ts`,
+				'import {createProvider} from "@azure-net/kit/presentation"; export const Site = createProvider(() => new SitePresenter());'
+			);
+			await write(`${root}/SitePresenter.ts`, 'export class SitePresenter {}');
+			await write(`${root}/ReactivePresenter.svelte.ts`, 'export class ReactivePresenter {}');
+			await write(`${root}/Helpers/Helper.ts`, 'export class Helper {}');
+			await write(`${root}/Stores/Store.svelte.ts`, 'export class Store {}');
+			await check(scopeStructure);
+			for (const name of ['Helper.ts', 'Store.ts', 'Types.d.ts', 'styles.css', 'config.json', 'index.js']) {
+				await write(`${root}/${name}`, '');
+				assert.match(await check(scopeStructure, true), /Scope root may contain only/);
+				await fs.unlink(`${root}/${name}`);
+			}
+			for (const code of [
+				'export const SitePresenter = 1;',
+				'export class WrongPresenter {}',
+				'const factory = () => { class SitePresenter {} };'
+			]) {
+				await write(`${root}/SitePresenter.ts`, code);
+				assert.match(await check(scopeStructure, true), /matching Presenter class/);
+			}
+			await write(`${root}/SitePresenter.ts`, 'export class SitePresenter {}');
+		}
+		await write('src/app/Presentation/Public/Ui/Components/Scopes/Site/Helper.ts', 'export const helper = () => 1;');
+		await check(scopeStructure);
+		await check(functions);
+	}));
+
+test('internal includes function and scope structure checks', () =>
+	fixture(async (write) => {
+		await write('src/app/Presentation/Public/Scopes/Site/Helper.ts', 'export const helper = () => 1;');
+		const output = await check(internal, true);
+		assert.match(output, /\[functions\]/);
+		assert.match(output, /\[presentation\]/);
+	}));
 
 test('extracts static, side-effect, reexports and dynamic imports, ignores comments and strings', () => {
 	assert.deepEqual(
@@ -96,10 +201,11 @@ test('SharedKernel is one-way, context isolation includes Presentation', () =>
 		await check(boundaries, true);
 		await check(layers, true);
 	}));
-test('layer direction retains Application to Infrastructure', () =>
+test('layer direction rejects Application to Infrastructure', () =>
 	fixture(async (write) => {
 		await write('src/app/Contexts/Orders/Order/Application/Test.ts', "import '#contexts/Orders/Order/Infrastructure/Repositories/X'");
-		await check(layers);
+		await check(layers, true);
+		await write('src/app/Contexts/Orders/Order/Application/Test.ts', '');
 		await write('src/app/Contexts/Orders/Order/Domain/Test.ts', "export * from '../Infrastructure/Repositories/X'");
 		await check(layers, true);
 		await write('src/app/Contexts/Orders/Order/Domain/Test.ts', '');
@@ -174,15 +280,15 @@ test('provider and hooks regressions and internal runs every check after failure
 		await check(internal);
 		await write(
 			'src/app/ApplicationCore/Test.ts',
-			"CreateDiContainer('A', {dependsOn:{B:true}}); CreateDiContainer('B', {dependsOn:{A:true}}); CreateDiContainer('A', {});"
+			"import {CompositionRoot} from '@azure-net/kit';const A=new CompositionRoot({dependsOn:{B}});const B=new CompositionRoot({dependsOn:{A}});"
 		);
 		await write('src/hooks.server.ts', '');
-		await check(providerNames, true);
 		await check(providerGraph, true);
+		await check(hooks);
+		await write('src/hooks.server.js', '');
 		await check(hooks, true);
 		const output = await check(internal, true);
-		for (const name of ['provider-graph', 'domain', 'imports', 'hooks', 'layer-imports', 'layer-boundaries', 'folders-structure'])
-			assert.ok(output.includes(`Running check ${name}`));
+		for (const name of ['composition', 'domain', 'imports', 'runtime', 'boundaries', 'structure']) assert.ok(output.includes(name));
 	}));
 
 test('Enums retains interface/type naming without a declaration-count limit', () =>
@@ -353,7 +459,7 @@ test('aggregate layers, SharedKernel shape and Presentation component categories
 			await fs.rm(directory, { recursive: true });
 		}
 		await fs.rm('src/app/Contexts/Orders/Order/Infrastructure', { recursive: true });
-		await check(folders, true);
+		await check(folders);
 	}));
 
 test('context interfaces, resources, repository/usecase names and global enums', () =>
@@ -435,21 +541,21 @@ test('contexts prohibit top-level functions but permit class methods and nested 
 			'const helper = () => 1;',
 			'const helper = function() {};',
 			'export default () => 1;',
-			'const helper = (() => 1) as unknown;',
-			'const callbacks = { run: () => 1 };'
+			'const helper = (() => 1) as unknown;'
 		]) {
 			await write(file, code);
-			assert.match(await check(domain, true), /top-level functions/);
+			assert.match(await check(functions, true), /functions|Function declarations/);
 		}
 		await write(
 			file,
 			`import { CompositionRoot as Root } from '@azure-net/kit';
 export const OrdersContext = new Root({ register: () => ({ Order: () => new Order() }) });
 export class Order { run() { return [1].map(x => x + 1); } }
+const callbacks = { run: () => 1, method() {}, nested: { run: function () {} } };
 // function example() {}
 const example = 'const helper = () => 1';`
 		);
-		await check(domain);
+		await check(functions);
 	}));
 
 test('bound styles belong to the final import group', () =>
@@ -507,7 +613,16 @@ test('project checks never invoke mutating format; opt into format:check explici
 			assert.deepEqual(calls, ['pnpm run lint', 'pnpm run check']);
 			assert.equal(await fs.readFile('src/app/ApplicationCore/Untouched.ts', 'utf8'), 'export const unchanged=1;');
 			calls.length = 0;
-			await write('package.json', JSON.stringify({ scripts: { format: 'prettier --write .', 'format:check': 'prettier --check .' } }));
+			await write('src/app/Presentation/Public/Scopes/Site/Helper.ts', 'export const helper = () => 1;');
+			const failedProject = await check(project, true);
+			assert.match(failedProject, /\[functions\]/);
+			assert.match(failedProject, /\[presentation\]/);
+			assert.deepEqual(calls, []);
+			await fs.unlink('src/app/Presentation/Public/Scopes/Site/Helper.ts');
+			await write(
+				'package.json',
+				JSON.stringify({ scripts: { format: 'prettier --write .', 'format:check': 'prettier --check .', lint: 'eslint .', check: 'tsc' } })
+			);
 			await check(project);
 			assert.deepEqual(calls, ['pnpm run format:check', 'pnpm run lint', 'pnpm run check']);
 			calls.length = 0;
@@ -536,7 +651,8 @@ test('utility directory prohibition is recursive and case insensitive throughout
 			for (const name of ['Consts', 'cOnStS', 'Utils', 'UTILS', 'common', 'CoMmOn']) {
 				const directory = `${parent}/${name}`;
 				await fs.mkdir(directory, { recursive: true });
-				assert.match(await check(folders, true), /prohibited throughout src/);
+				if (parent.startsWith('src/routes')) await check(folders);
+				else assert.match(await check(folders, true), /prohibited throughout src/);
 				await fs.rm(directory, { recursive: true });
 			}
 		}
@@ -601,7 +717,7 @@ test('scope presenter classes and files require Presenter suffix, excluding stor
 			['OrderPresenter.ts', 'export class Order {}', /class name must end with Presenter/],
 			['OrderPresenter.ts', 'export default class {}', /class name must end with Presenter/],
 			['OrderPresenter.ts', 'export const OrderPresenter = class Wrong {};', /class name must end with Presenter/],
-			['index.ts', 'export class OrderPresenter {}', /file name must end with Presenter/]
+			['index.ts', 'export class OrderPresenter {}', /Scope index/]
 		]) {
 			await write(`${root}/${name}`, code);
 			assert.match(await check(presenters, true), expected);
@@ -610,8 +726,8 @@ test('scope presenter classes and files require Presenter suffix, excluding stor
 		await write(`${root}/OrderPresenter.ts`, 'export class OrderPresenter {}');
 		await write(`${root}/Stores/OrderStore.svelte.ts`, 'export class OrderStore {}');
 		await write(`${root}/Schemas/OrderSchema.ts`, 'export class OrderSchema {}');
-		await write(`${root}/OrderStore.svelte.ts`, 'export class OrderStore {}');
-		await write(`${root}/OrderSchema.ts`, 'export class OrderSchema {}');
+		await write(`${root}/Stores/OrderStore.svelte.ts`, 'export class OrderStore {}');
+		await write(`${root}/Schemas/OrderSchema.ts`, 'export class OrderSchema {}');
 		await write(`${root}/Constants/Names.ts`, "const text = 'class Wrong {}'; // class Other {}\n");
 		await write(`${root}/index.ts`, "export * from './OrderPresenter';");
 		await write('src/app/Presentation/Public/Ui/Components/Scopes/Helper.ts', 'export class Helper {}');
@@ -621,12 +737,21 @@ test('scope presenter classes and files require Presenter suffix, excluding stor
 test('helpers and stores are not presenters, including classes registered through RegisterProvider', () =>
 	fixture(async (write) => {
 		const root = 'src/app/Presentation/Public/Scopes/Content';
-		for (const file of ['Helpers/PageLoader.ts', 'Helpers/PageBlockCollectionResolver.ts', 'Page.ts', 'State.ts', 'Stores/State.ts'])
+		for (const file of [
+			'Helpers/PageLoader.ts',
+			'Helpers/PageBlockCollectionResolver.ts',
+			'Helpers/Page.ts',
+			'Helpers/State.ts',
+			'Stores/State.ts'
+		])
 			await write(`${root}/${file}`, 'export class Helper { constructor(useCases: IPageUseCases) {} }');
-		await write(`${root}/index.ts`, 'export const useState = RegisterProvider(() => new State());');
+		await write(
+			`${root}/index.ts`,
+			'import {createProvider} from "@azure-net/kit/presentation"; export const StateProvider = createProvider(() => new State());'
+		);
 		await write(`${root}/PagePresenter.ts`, 'class InternalHelper {} export class PagePresenter {}');
 		await write(`${root}/Presenters/OtherPresenter.ts`, 'export class OtherPresenter {}');
-		assert.match(await check(presenters), /Analyzed 2 scope presenter classes/);
+		await check(presenters);
 	}));
 
 test('explicit presenter markers catch invalid names even in helper or store directories', () =>
@@ -682,40 +807,13 @@ test('resource naming remains strict for standalone contracts and explicit resou
 		}
 	}));
 
-test('current provider APIs discover one service container and two unnamed composition roots', () =>
-	fixture(async (write) => {
-		await write(
-			'src/app/ApplicationCore/HttpProvider.ts',
-			`import { CreateServiceContainer as Service } from '@azure-net/kit';
-export const HttpProvider = Service('Http', { register: () => ({}) });`
-		);
-		await write(
-			'src/app/Contexts/Orders/Composition.ts',
-			`import { CompositionRoot as Root } from '@azure-net/kit';
-import { HttpProvider as Http } from '#applicationCore/HttpProvider';
-export const OrdersContext = new Root({ dependsOn: { renamedHttp: Http }, register: () => ({}) });`
-		);
-		await write(
-			'src/app/Presentation/Public/Scopes/Composition.ts',
-			`import * as Kit from '@azure-net/kit';
-import { OrdersContext } from '#contexts/Orders/Composition';
-export const PublicContext = new Kit.CompositionRoot({ dependsOn: { OrdersContext }, register: () => ({}) });`
-		);
-		assert.match(await check(providerGraph), /analyzed 3 service containers\/composition roots/);
-		assert.match(await check(providerNames), /3 service containers\/composition roots \(1 explicit names\)/);
-		await write('src/app/Presentation/Public/Scopes/OrderPresenter.ts', 'export class OrderPresenter {}');
-		const output = await check(presenters);
-		assert.match(output, /Analyzed 1 scope presenter classes/);
-		assert.doesNotMatch(output, /No presenter declarations|No scope presenter/);
-	}));
-
 test('current provider cycles follow aliased values, barrel exports and root.resolve', () =>
 	fixture(async (write) => {
 		await write(
 			'src/app/ApplicationCore/A.ts',
-			`import { CreateServiceContainer } from '@azure-net/kit';
+			`import { CompositionRoot } from '@azure-net/kit';
 import { Other as Dependency } from './Barrel';
-export const A = CreateServiceContainer('A-id', { dependsOn: { differentKey: Dependency.resolve }, register: () => ({}) });`
+export const A = new CompositionRoot({ dependsOn: { differentKey: Dependency.resolve }, register: () => ({}) });`
 		);
 		await write(
 			'src/app/ApplicationCore/B.ts',
@@ -725,7 +823,6 @@ export const B = new Root({ dependsOn: { renamed: Service }, register: () => ({}
 		);
 		await write('src/app/ApplicationCore/Barrel/index.ts', "export { B as Other } from '../B';");
 		assert.match(await check(providerGraph, true), /A -> B -> A|B -> A -> B/);
-		await check(providerNames);
 	}));
 
 test('provider cycles include self-dependencies, namespace imports and export-star barrels', () =>
@@ -744,7 +841,7 @@ test('provider AST follows static config/spreads but ignores strings, comments a
 	fixture(async (write) => {
 		await write(
 			'src/app/ApplicationCore/Root.ts',
-			`import { CompositionRoot, CreateServiceContainer } from '@azure-net/kit';
+			`import { CompositionRoot } from '@azure-net/kit';
 // CreateServiceContainer('fake', {dependsOn:{Fake}})
 const example = "new CompositionRoot({dependsOn:{Fake}})";
 const pattern = /CreateServiceContainer('fake')/;
@@ -752,26 +849,16 @@ object.CreateServiceContainer('fake', {});
 const deps = { B };
 const options = { dependsOn: { ...deps }, register: () => ({}) };
 export const A = new CompositionRoot(options);
-export const B = CreateServiceContainer('B', { dependsOn: { A } });`
+export const B = new CompositionRoot({ dependsOn: { A } });`
 		);
-		assert.match(await check(providerGraph, true), /analyzed 2 service containers\/composition roots/);
-		assert.match(await check(providerNames), /2 service containers\/composition roots/);
+		assert.match(await check(providerGraph, true), /Circular/);
 	}));
-
-test('duplicate explicit service names fail; unnamed roots may reuse local names in different modules', () =>
+test('duplicate debug keys and unrelated CompositionRoot classes are legal', () =>
 	fixture(async (write) => {
-		for (const filename of ['One', 'Two'])
-			await write(
-				`src/app/ApplicationCore/${filename}.ts`,
-				`import { CompositionRoot, CreateServiceContainer } from '@azure-net/kit';
-export const Root = new CompositionRoot({});
-export const Service = CreateServiceContainer('Duplicate', {});`
-			);
-		assert.match(await check(providerNames, true), /Duplicate provider name "Duplicate"/);
 		await write(
-			'src/app/ApplicationCore/Two.ts',
-			"import { CompositionRoot } from '@azure-net/kit'; export const Root = new CompositionRoot({});"
+			'src/app/ApplicationCore/Roots.ts',
+			"import { CompositionRoot } from '@azure-net/kit'; const A=new CompositionRoot({key:'X'}); const B=new CompositionRoot({key:'X'});"
 		);
-		await check(providerNames);
+		await write('src/lib/Other.ts', 'class CompositionRoot {} const C=new CompositionRoot({dependsOn:{C}});');
 		await check(providerGraph);
 	}));

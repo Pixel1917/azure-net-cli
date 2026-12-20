@@ -13,6 +13,8 @@ export const ARCHITECTURE_ALIASES = {
 export const CONTEXT_DIRS = [
 	'Domain/Resources',
 	'Domain/DTO',
+	'Domain/DTO/Commands',
+	'Domain/DTO/Queries',
 	'Domain/Ports',
 	'Domain/Enums',
 	'Application/UseCases',
@@ -73,7 +75,8 @@ export async function ensureContextStructure(context: string, cwd = process.cwd(
 }
 
 export async function ensureAggregateStructure(context: string, aggregate: string, cwd = process.cwd()): Promise<string> {
-	if (context === SHARED_CONTEXT) throw new Error('SharedKernel contains shared contracts/domain, not application aggregates.');
+	if (normalizePascalName(context) === SHARED_CONTEXT)
+		throw new Error('SharedKernel contains shared contracts/domain, not application aggregates.');
 	await ensureContextStructure(context, cwd);
 	const name = normalizePascalName(aggregate);
 	for (const dir of CONTEXT_DIRS) await fs.mkdir(path.join(getAggregatePath(context, name, cwd), dir), { recursive: true });
@@ -103,7 +106,7 @@ export async function selectAggregate(context: string): Promise<string | null> {
 			}
 		}
 	});
-	return name ? ensureAggregateStructure(context, String(name)) : null;
+	return name ? normalizePascalName(String(name)) : null;
 }
 
 export async function ensurePresentationStructure(workspace?: string, cwd = process.cwd()): Promise<void> {
@@ -111,39 +114,36 @@ export async function ensurePresentationStructure(workspace?: string, cwd = proc
 	for (const dir of UI_DIRS) await fs.mkdir(path.join(getPresentationPath(workspace, cwd), 'Ui', dir), { recursive: true });
 }
 
-export async function selectContext(message = 'Select context:'): Promise<string | null> {
-	await ensureContextStructure(SHARED_CONTEXT);
-	const names = await discoverContexts();
-	const result = await prompts({
-		type: 'select',
-		name: 'context',
-		message,
-		choices: [...names.map((name) => ({ title: name, value: name })), { title: 'Create new context', value: '__create__' }]
-	});
-	if (!result.context) return null;
-	if (result.context !== '__create__') return String(result.context);
-	const answer = await prompts({
-		type: 'text',
-		name: 'name',
-		message: 'Context name:',
-		validate: (value: string) => {
-			try {
-				normalizePascalName(value);
-				return true;
-			} catch (error) {
-				return (error as Error).message;
-			}
-		}
-	});
-	return answer.name ? ensureContextStructure(String(answer.name)) : null;
+export async function selectContext(
+	options: string | { message?: string; allowShared?: boolean; allowCreate?: boolean } = {}
+): Promise<string | null> {
+	const {
+		message = 'Select context:',
+		allowShared = false,
+		allowCreate = true
+	} = typeof options === 'string' ? { message: options } : options;
+	const names = (await discoverContexts()).filter((name) => allowShared || name !== SHARED_CONTEXT);
+	const choices = names.map((name) => ({ title: name, value: name }));
+	if (allowCreate) choices.push({ title: 'Create new context', value: '__create__' });
+	if (!choices.length) return null;
+	const { context } = await prompts({ type: 'select', name: 'context', message, choices });
+	if (!context) return null;
+	const raw = context === '__create__' ? (await prompts({ type: 'text', name: 'name', message: 'Context name:' })).name : context;
+	if (!raw) return null;
+	const name = normalizePascalName(raw);
+	if (!allowShared && name === SHARED_CONTEXT) throw new Error('SharedKernel is not an aggregate context.');
+	return name;
 }
 
 /** null means cancelled; undefined means the flat Presentation layout. */
-export async function selectPresentationWorkspace(message = 'Select presentation workspace:'): Promise<string | null | undefined> {
-	const workspaces = await discoverPresentationWorkspaces();
+export async function selectPresentationWorkspace(
+	message = 'Select presentation workspace:',
+	create = true
+): Promise<string | null | undefined> {
+	const { resolveConfig } = await import('../config/resolveConfig.js');
+	const workspaces = [...(await resolveConfig()).appBoundaries];
 	if (!workspaces.length) return undefined;
-	await ensurePresentationStructure(SHARED_WORKSPACE);
-	if (!workspaces.includes(SHARED_WORKSPACE)) workspaces.push(SHARED_WORKSPACE);
+	if (create) await ensurePresentationStructure(SHARED_WORKSPACE);
 	const answer = await prompts({
 		type: 'select',
 		name: 'workspace',
@@ -154,13 +154,13 @@ export async function selectPresentationWorkspace(message = 'Select presentation
 }
 
 export type PresentationWorkspace = { name: string; path: string; alias: string };
-export async function selectWorkspace(): Promise<PresentationWorkspace | null> {
-	const name = await selectPresentationWorkspace();
+export async function selectWorkspace(create = true): Promise<PresentationWorkspace | null> {
+	const name = await selectPresentationWorkspace(undefined, create);
 	if (name === null) return null;
 	return { name: name ?? '', path: getPresentationPath(name), alias: getPresentationImportPath(name) };
 }
 
-export async function selectScope(workspace: PresentationWorkspace): Promise<string | null> {
+export async function selectScope(workspace: PresentationWorkspace, create = true): Promise<string | null> {
 	const root = path.join(workspace.path, 'Scopes');
 	const scopes = (await directories(root)).filter((name) => /^[A-Z][A-Za-z0-9]*$/.test(name));
 	const answer = await prompts({
@@ -186,6 +186,6 @@ export async function selectScope(workspace: PresentationWorkspace): Promise<str
 	});
 	if (!created.name) return null;
 	const name = normalizePascalName(String(created.name));
-	await fs.mkdir(path.join(root, name), { recursive: true });
+	if (create) await fs.mkdir(path.join(root, name), { recursive: true });
 	return name;
 }

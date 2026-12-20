@@ -1,76 +1,85 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import prompts from 'prompts';
-import { writeIfNotExists, updateIndexTs } from '../utils/fileUtils.js';
-import { toPascalCase } from '../utils/contextUtils.js';
+import ts from 'typescript';
+import { writeIfNotExists } from '../utils/fileUtils.js';
+import { normalizePascalName } from '../utils/architecture.js';
 import { httpSourcePath, selectHttpSource } from '../utils/httpSources.js';
+import { assertArtifactName, exportArtifacts, namedExport, readSource } from '../utils/coreArtifacts.js';
 
-const createResponseWithWrapperTemplate = (name: string): string => {
-	const interfaceName = `I${name}`;
-	return `import { ResponseBuilder } from '@azure-net/kit/infra';
+const template = (name: string, wrapped: boolean) => `import { BaseResponse } from '@azure-net/kit/infra';
 
-export interface ${interfaceName}<TData, TMeta = unknown> {
-\tdata: TData;
-\tmeta?: TMeta;
+${
+	wrapped
+		? `export interface I${name}<TData, TMeta = unknown> {
+	data: TData;
+	meta?: TMeta;
 }
 
-export interface I${name}Result<TData = unknown, TMeta = unknown> extends Pick<ResponseBuilder<TData, TMeta, ${interfaceName}<TData, TMeta>>, keyof ResponseBuilder<TData, TMeta, ${interfaceName}<TData, TMeta>>> {}
+export class ${name}<TData, TMeta = unknown> extends BaseResponse<TData, TMeta, I${name}<TData, TMeta>> {
+	protected unwrapData(response: I${name}<TData, TMeta>) {
+		return response.data;
+	}
 
-export class ${name}<TData = unknown, TMeta = unknown> extends ResponseBuilder<TData, TMeta, ${interfaceName}<TData, TMeta>> implements I${name}Result<TData, TMeta> {
-\tprotected unwrapData(data: ${interfaceName}<TData, TMeta>): TData {
-\t\treturn data.data;
-\t}
+	protected unwrapMeta(response: I${name}<TData, TMeta>) {
+		return response.meta;
+	}
+}`
+		: `export class ${name}<TData> extends BaseResponse<TData> {}`
 }
 `;
+
+const checkName = (name: string) => assertArtifactName(name, ['BaseResponse', 'HttpResponse']);
+
+export const promptResponse = async (source: string) => {
+	const { raw } = await prompts({
+		type: 'text',
+		name: 'raw',
+		message: 'Response class name:',
+		initial: source.replace(/Datasource$/, '') + 'Response'
+	});
+	if (raw === undefined) return;
+	const normalized = normalizePascalName(raw);
+	const name = normalized.endsWith('Response') ? normalized : normalized + 'Response';
+	checkName(name);
+	const { wrapped } = await prompts({
+		type: 'confirm',
+		name: 'wrapped',
+		message: 'Use a backend response wrapper with data and meta?',
+		initial: true
+	});
+	if (wrapped !== undefined)
+		return { name, content: template(name, wrapped), contract: { name, count: wrapped ? 2 : 1, rawCount: wrapped ? 2 : 0 } };
 };
 
-const createResponseSimpleTemplate = (name: string): string => `import { ResponseBuilder } from '@azure-net/kit/infra';
+export const saveResponse = async (root: string, response: { name: string; content: string }) => {
+	await writeIfNotExists(path.join(root, response.name + '.ts'), response.content);
+	await exportArtifacts(root, response.name);
+};
 
-export type I${name}<TData> = TData;
-
-export interface I${name}Result<TData = unknown, TMeta = unknown> extends Pick<ResponseBuilder<TData, TMeta>, keyof ResponseBuilder<TData, TMeta>> {}
-
-export class ${name}<TData = unknown, TMeta = unknown> extends ResponseBuilder<TData, TMeta> implements I${name}Result<TData, TMeta> {}
-`;
-
-const ensureResponseName = (rawName: string): string => {
-	const normalized = toPascalCase(rawName || 'ApiResponse') || 'ApiResponse';
-	return normalized.endsWith('Response') ? normalized : `${normalized}Response`;
+export const responseContract = async (root: string, name: string) => {
+	checkName(name);
+	const source = await readSource(path.join(root, name + '.ts'));
+	const response = source.statements.find((s) => namedExport(s) === name);
+	const wrapper = source.statements.find((s) => namedExport(s) === 'I' + name);
+	const arity = (node: ts.ClassDeclaration | ts.InterfaceDeclaration | ts.TypeAliasDeclaration) => {
+		const params = node.typeParameters;
+		if (!params || params.length > 2 || params.some((p) => p.constraint))
+			throw new Error('Expected one or two unconstrained type parameters in ' + name + '.ts');
+		return params.length;
+	};
+	if (!response || !ts.isClassDeclaration(response) || response.modifiers?.some((m) => m.kind === ts.SyntaxKind.AbstractKeyword))
+		throw new Error('Expected an exported concrete class ' + name + ' in ' + name + '.ts');
+	if (wrapper && !ts.isInterfaceDeclaration(wrapper) && !ts.isTypeAliasDeclaration(wrapper))
+		throw new Error('Expected a type or interface I' + name);
+	const count = arity(response);
+	const rawCount = wrapper ? arity(wrapper) : 0;
+	if (rawCount > count) throw new Error('Incompatible response and wrapper parameters in ' + name + '.ts');
+	return { name, count, rawCount };
 };
 
 export default async function createResponse(sourceName?: string): Promise<void> {
 	const source = sourceName ?? (await selectHttpSource());
 	if (!source) return;
-	const { responseNameRaw } = await prompts({
-		type: 'text',
-		name: 'responseNameRaw',
-		message: 'Response class name:',
-		initial: `${source.replace(/Datasource$/, '')}Response`
-	});
-
-	if (responseNameRaw === undefined) return;
-	const responseName = ensureResponseName(String(responseNameRaw ?? 'ApiResponse'));
-
-	const { useCommonResponseWrapper } = await prompts({
-		type: 'confirm',
-		name: 'useCommonResponseWrapper',
-		message: 'Use common backend response wrapper interface?',
-		initial: true
-	});
-	if (useCommonResponseWrapper === undefined) return;
-
-	const responseRoot = httpSourcePath(source);
-	const filePath = path.join(responseRoot, `${responseName}.ts`);
-	await fs.mkdir(responseRoot, { recursive: true });
-
-	const template = useCommonResponseWrapper ? createResponseWithWrapperTemplate(responseName) : createResponseSimpleTemplate(responseName);
-	const created = await writeIfNotExists(filePath, template);
-	await updateIndexTs(responseRoot);
-
-	if (!created) {
-		console.log(`⚠️ Response "${responseName}" already exists. File was not overwritten.`);
-		return;
-	}
-
-	console.log(`✅ Response created: ${filePath}`);
+	const response = await promptResponse(source);
+	if (response) await saveResponse(httpSourcePath(source), response);
 }

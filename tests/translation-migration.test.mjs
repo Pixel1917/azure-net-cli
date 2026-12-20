@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { migrateTranslationsSources } from '../src/migrate/translations.js';
+import { migrateTranslationsSources } from '../dist/migrate/translations.js';
 const resolve = (file, spec) => (spec.startsWith('.') ? path.resolve(path.dirname(file), spec + '.ts') : undefined);
 const sources = () =>
 	new Map([
