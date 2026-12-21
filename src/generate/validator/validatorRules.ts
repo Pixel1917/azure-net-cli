@@ -7,7 +7,8 @@ export function validatorRules(
 	domainDirectory: string,
 	imports: string[],
 	valueImports = new Set<string>(),
-	moduleName = './index.js'
+	moduleName = './index.js',
+	constraints?: Record<string, string[]>
 ): string {
 	const file = path.join(domainDirectory, '__AzureValidatorInput.ts');
 	const text = `${imports.length ? `import type { ${imports.join(', ')} } from '${moduleName}';` : ''}\ntype Input = ${typeName};`;
@@ -39,7 +40,8 @@ export function validatorRules(
 					.map((property) => {
 						const location = property.valueDeclaration ?? property.declarations?.[0];
 						if (!location) throw new Error(`Cannot resolve ${typeName}.${property.name}`);
-						return `${JSON.stringify(property.name)}: ${rules(checker.getTypeOfSymbolAtLocation(property, location), Boolean(property.flags & ts.SymbolFlags.Optional))}`;
+						const extra = constraints?.[type.getSymbol()?.name + '.' + property.name];
+						return `${JSON.stringify(property.name)}: ${rules(checker.getTypeOfSymbolAtLocation(property, location), Boolean(property.flags & ts.SymbolFlags.Optional), extra)}`;
 					})
 					.join(',\n') +
 				'\n}'
@@ -48,7 +50,7 @@ export function validatorRules(
 			active.delete(type);
 		}
 	};
-	const rules = (type: ts.Type, optional = false): string => {
+	const rules = (type: ts.Type, optional = false, extra?: string[]): string => {
 		const originalParts = type.isUnion() ? type.types : [type];
 		const nullable = originalParts.some((part) => part.flags & ts.TypeFlags.Null);
 		const absent = optional || originalParts.some((part) => part.flags & ts.TypeFlags.Undefined);
@@ -95,6 +97,7 @@ export function validatorRules(
 		else if (parts.length === 2 && parts.every((part) => part.flags & ts.TypeFlags.BooleanLiteral)) calls.push('r.boolean()');
 		else if (parts.length > 1) calls.push(`r.union([${parts.map((part) => `[${scalar(part)}]`).join(', ')}])`);
 		else calls.push(scalar(parts[0]!));
+		if (extra) calls.push(...extra);
 		return `[${calls.join(', ')}]`;
 	};
 	if (!(input.flags & ts.TypeFlags.Object)) throw new Error(`Validator requires an object DTO: ${typeName}`);

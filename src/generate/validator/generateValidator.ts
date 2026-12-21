@@ -9,7 +9,13 @@ import { getDomainTypes } from '../domain/DomainStructure.js';
 import { getBaseValidators, normalizeTypeImports } from './ValidatorTemplates.js';
 import { validatorRules } from './validatorRules.js';
 
-export const planValidators = async (root: string, context: string, aggregate: string, types: Map<string, string>) => {
+export const planValidators = async (
+	root: string,
+	context: string,
+	aggregate: string,
+	types: Map<string, string>,
+	constraints?: Record<string, string[]>
+) => {
 	const changes: FileChange[] = [];
 	if (!types.size) return changes;
 	const dir = path.join(root, 'Validators');
@@ -54,10 +60,17 @@ export const planValidators = async (root: string, context: string, aggregate: s
 			}
 			const values = new Set<string>();
 			const imports = normalizeTypeImports([type]);
-			const rules = validatorRules(type, path.join(getAggregatePath(context, aggregate), 'Domain'), imports, values);
+			const rules = validatorRules(
+				type,
+				path.join(getAggregatePath(context, aggregate), 'Domain'),
+				imports,
+				values,
+				'./index.js',
+				constraints
+			);
 			const lines = [
 				'import { ' + base + " } from '#applicationCore/Validation';",
-				"import { rules as r } from '@azure-net/kit/validation';"
+				...(rules.includes('r.') ? ["import { rules as r } from '@azure-net/kit/validation';"] : [])
 			];
 			if (values.size) lines.push('import { ' + [...values].join(', ') + " } from '" + domain + "';");
 			lines.push('', "import type { ValidationRules } from '@azure-net/kit/validation';");

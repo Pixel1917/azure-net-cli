@@ -17,7 +17,7 @@ import { buildRepositoryMethodCode, methodSignature, parseMethod, type MethodInp
 import { promptMethod } from './RepositoryPrompts.js';
 import { methodTypes } from './RepositoryTemplates.js';
 
-const edit = async (
+export const edit = async (
 	file: string,
 	name: string,
 	port: boolean,

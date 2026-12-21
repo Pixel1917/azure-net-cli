@@ -13,7 +13,7 @@ const findClass = (source: ts.SourceFile, name: string) =>
 		(s): s is ts.ClassDeclaration =>
 			ts.isClassDeclaration(s) && s.name?.text === name && !!s.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)
 	);
-const discover = async (context: string, aggregate: string, name: string) => {
+export const discover = async (context: string, aggregate: string, name: string) => {
 	const repository = name.replace(/UseCases$/, 'Repository');
 	const file = path.join(resolveRepositoriesPath(context, aggregate), repository + '.ts');
 	if (!(await existsFile(file))) return;

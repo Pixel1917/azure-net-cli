@@ -17,7 +17,12 @@ export const resolveConfigFile = (cwd = process.cwd()) => {
 let revision = 0;
 let cached: { filepath: string; source: string; result: Promise<AzureNetConfig> } | undefined;
 
-const evaluate = async (filepath: string, source: string) => {
+export const evaluateConfig = async (
+	filepath: string,
+	source: string,
+	entry = '@azure-net/cli',
+	target = new URL('./index.js', import.meta.url)
+) => {
 	const url = pathToFileURL(filepath);
 	url.searchParams.set('azure-net', String(++revision));
 	if (filepath.endsWith('.ts')) {
@@ -33,8 +38,7 @@ const evaluate = async (filepath: string, source: string) => {
 	}
 	const hooks = registerHooks({
 		resolve(specifier, context, next) {
-			if (context.parentURL === url.href && specifier === '@azure-net/cli')
-				return { url: new URL('./index.js', import.meta.url).href, shortCircuit: true };
+			if (context.parentURL === url.href && specifier === entry) return { url: target.href, shortCircuit: true };
 			return next(specifier, context);
 		},
 		load(id, context, next) {
@@ -43,7 +47,7 @@ const evaluate = async (filepath: string, source: string) => {
 		}
 	});
 	try {
-		return validateConfig((await import(url.href)).default);
+		return (await import(url.href)).default as unknown;
 	} finally {
 		hooks.deregister();
 	}
@@ -55,7 +59,8 @@ export const loadUserConfig = async (cwd = process.cwd()): Promise<AzureNetConfi
 	const filepath = await realpath(requested);
 	try {
 		const source = await readFile(filepath, 'utf8');
-		if (cached?.filepath !== filepath || cached.source !== source) cached = { filepath, source, result: evaluate(filepath, source) };
+		if (cached?.filepath !== filepath || cached.source !== source)
+			cached = { filepath, source, result: evaluateConfig(filepath, source).then(validateConfig) };
 		return await cached.result;
 	} catch (error) {
 		throw new Error(`Unable to load ${filepath}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });

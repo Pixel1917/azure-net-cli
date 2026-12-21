@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import path from 'node:path';
-import { location, type Issue } from '../architecture.js';
+import { type Issue } from '../architecture.js';
 import { technical, issueAt, type Rule } from '../core/ProjectAnalysis.js';
 import { scopeOffset } from '../functionRules.js';
 import { cycles, isAsync } from './Composition.js';
@@ -13,7 +13,7 @@ export const presentation: Rule = (project) => {
 	const isProvider = (node: ts.Expression | undefined) => node && ts.isCallExpression(node) && graph.api(node.expression, 'createProvider');
 	for (const [id, node] of graph.bindings) {
 		if (!ts.isCallExpression(node) || !isProvider(node) || technical(node.getSourceFile().fileName)) continue;
-		const parts = location(node.getSourceFile().fileName);
+		const parts = project.location(node.getSourceFile().fileName);
 		const at = scopeOffset(parts);
 		if (at >= 0 && parts.at(-1) !== 'index.ts') issues.push(issueAt(node, 'Register providers in the scope or store index.ts'));
 		nodes.set(id, node);
@@ -43,7 +43,7 @@ export const presentation: Rule = (project) => {
 		edges.set(id, deps);
 	}
 	for (const file of project.files) {
-		const p = location(file);
+		const p = project.location(file);
 		const offset = scopeOffset(p);
 		if (offset < 0 || (technical(file) && !file.endsWith('.d.ts'))) continue;
 		const root = p.length === offset + 3;

@@ -1,0 +1,47 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const bin = fileURLToPath(new URL('../dist/index.js', import.meta.url));
+const setup = (t) => {
+	const cwd = fs.mkdtempSync(join(tmpdir(), 'kit-ai-'));
+	t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+	const run = (...args) => execFileSync(process.execPath, [bin, ...args], { cwd, encoding: 'utf8', stdio: 'pipe' });
+	return { cwd, run };
+};
+test('AI install, dry run, repair, doctor, remove and user edits', (t) => {
+	const { cwd, run } = setup(t);
+	const skill = join(cwd, '.agents/skills/azure-net-kit/SKILL.md');
+	const agents = join(cwd, 'AGENTS.md');
+	fs.writeFileSync(agents, 'Keep me');
+	run('add', 'ai', '--codex', '--dry-run');
+	assert.deepEqual(fs.readdirSync(cwd), ['AGENTS.md']);
+	run('add', 'ai', '--codex', '--claude', '--cursor', '--copilot', '--windsurf', '--other');
+	assert.match(run('ai', 'doctor'), /files OK/);
+	assert.equal(fs.readdirSync(join(cwd, '.agents/skills')).length, 7);
+	assert.match(fs.readFileSync(skill, 'utf8'), /^---\nname: azure-net-kit/);
+	fs.unlinkSync(skill);
+	assert.throws(() => run('ai', 'doctor'));
+	run('ai', 'update');
+	assert.ok(fs.existsSync(skill));
+	fs.writeFileSync(skill, 'Custom');
+	run('ai', 'update');
+	run('ai', 'remove');
+	assert.equal(fs.readFileSync(skill, 'utf8'), 'Custom');
+	assert.equal(fs.readFileSync(agents, 'utf8'), 'Keep me');
+	assert.ok(!fs.existsSync(join(cwd, '.codex/config.toml')));
+});
+test('refuses symlink and preserves existing client configuration', (t) => {
+	const { cwd, run } = setup(t);
+	const config = join(cwd, '.mcp.json');
+	fs.writeFileSync(config, '{"servers":{}}');
+	run('add', 'ai', '--claude');
+	run('ai', 'remove');
+	assert.equal(fs.readFileSync(config, 'utf8'), '{"servers":{}}');
+	fs.symlinkSync(cwd, join(cwd, '.codex'), 'junction');
+	assert.throws(() => run('add', 'ai', '--codex'), /Unsafe path/);
+	assert.ok(!fs.existsSync(join(cwd, 'config.toml')));
+});

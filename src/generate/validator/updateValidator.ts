@@ -130,6 +130,13 @@ export const updateRulesObject = (content: string, fields: InterfaceField[], gen
 	const last = object.properties.at(-1);
 	let result = content.slice(0, object.end - 1) + '\n' + additions.join('\n') + '\n\t' + content.slice(object.end - 1);
 	if (last && !object.properties.hasTrailingComma) result = result.slice(0, last.end) + ',' + result.slice(last.end);
+	if (generatedRules && additions.some((line) => line.includes('r.')) && !object.properties.length) {
+		const imported = source.statements.filter(ts.isImportDeclaration).some((i) => {
+			const bindings = i.importClause?.namedBindings;
+			return bindings && ts.isNamedImports(bindings) && bindings.elements.some((spec) => spec.name.text === 'r');
+		});
+		if (!imported) result = "import { rules as r } from '@azure-net/kit/validation';\n" + result;
+	}
 	return result;
 };
 

@@ -1,6 +1,6 @@
 import path from 'node:path';
 import ts from 'typescript';
-import { location, type Issue } from '../architecture.js';
+import { type Issue } from '../architecture.js';
 import type { Rule, ProjectAnalysis } from '../core/ProjectAnalysis.js';
 
 const layer = (parts: string[]) =>
@@ -77,7 +77,7 @@ const publicTargets = (project: ProjectAnalysis, file: string, names: Set<string
 export const boundaries: Rule = (project) => {
 	const issues: Issue[] = [];
 	for (const [file, entries] of project.imports) {
-		const source = location(file);
+		const source = project.location(file);
 		const module = project.sources.get(file)!;
 		const selected = new Map<string, Set<string>>();
 		for (const stmt of module.statements) {
@@ -91,7 +91,7 @@ export const boundaries: Rule = (project) => {
 		for (const entry of entries) {
 			const target = project.resolve(file, entry.source);
 			if (!target) continue;
-			let message = violation(source, location(target));
+			let message = violation(source, project.location(target));
 			if (!message && ['ApplicationCore', 'Contexts', 'Presentation'].includes(source[0] ?? '')) {
 				const resolved = project.moduleFile(file, entry.source);
 				if (resolved)
@@ -101,7 +101,7 @@ export const boundaries: Rule = (project) => {
 						entry.kind === 'dynamic' ? undefined : selected.get(entry.source),
 						new Set()
 					)) {
-						message = violation(source, location(origin));
+						message = violation(source, project.location(origin));
 						if (message) break;
 					}
 			}

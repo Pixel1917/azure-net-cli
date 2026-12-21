@@ -13,7 +13,20 @@ export const issueAt = (node: ts.Node, message: string): Issue => {
 	return { file: source.fileName, line: line + 1, column: character + 1, message };
 };
 export class ProjectAnalysis {
-	readonly root = path.resolve('src');
+	location = (file: string) => path.relative(path.join(this.root, 'app'), file).split(path.sep);
+	static single(file: string, content: string, root: string, resolve: ProjectAnalysis['resolve']) {
+		const project = new ProjectAnalysis(new Map(), resolve, root, true);
+		project.files.add(file);
+		for (let dir = path.dirname(file); dir !== root && dir !== path.dirname(dir); dir = path.dirname(dir)) project.dirs.add(dir);
+		project.add(file, content);
+		return project;
+	}
+	private add(file: string, content: string) {
+		if (file.endsWith('.svelte')) this.svelte.set(file, content);
+		const source = parseSource(content, file);
+		this.sources.set(file, source);
+		this.imports.set(file, dependencies(content, file, source));
+	}
 	readonly svelte = new Map<string, string>();
 	readonly files = new Set<string>();
 	readonly dirs = new Set<string>();
@@ -25,7 +38,9 @@ export class ProjectAnalysis {
 	}
 	private constructor(
 		readonly configs: Map<string, string>,
-		readonly resolve: Awaited<ReturnType<typeof importResolver>>
+		readonly resolve: Awaited<ReturnType<typeof importResolver>>,
+		readonly root = path.resolve('src'),
+		readonly local = false
 	) {}
 	static async load(structureOnly = false) {
 		const configs = new Map<string, string>();
@@ -49,11 +64,7 @@ export class ProjectAnalysis {
 				const batch = files.slice(i, i + 48);
 				const text = await Promise.all(batch.map((file) => fs.readFile(file, 'utf8')));
 				batch.forEach((file, n) => {
-					const content = text[n]!;
-					if (file.endsWith('.svelte')) project.svelte.set(file, content);
-					const source = parseSource(content, file);
-					project.sources.set(file, source);
-					project.imports.set(file, dependencies(content, file, source));
+					project.add(file, text[n]!);
 				});
 			}
 		}

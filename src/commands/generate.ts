@@ -1,8 +1,10 @@
+import { registerSmart } from './smart.js';
 import type { Command } from 'commander';
 import { handler } from './handler.js';
 
 export const registerGenerate = (program: Command) => {
 	const generate = program.command('generate').description('Generate aggregate and presentation code');
+	registerSmart(program, generate);
 	generate
 		.command('domain-indexes')
 		.description('Update domain barrel files in every context')

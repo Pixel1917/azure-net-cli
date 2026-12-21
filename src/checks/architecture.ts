@@ -1,10 +1,19 @@
 import { resolvePackageImport } from '../utils/packageImports.js';
 import fs from 'node:fs/promises';
+import { readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { readStaticAliases, VITE_CONFIGS, SVELTE_CONFIGS } from '../utils/viteConfig.js';
 import ts from 'typescript';
 
-export type Issue = { file: string; line: number; message: string; severity?: 'error' | 'warning'; suggestion?: string; column?: number };
+export type Issue = {
+	kind?: 'declaration' | 'standalone';
+	file: string;
+	line: number;
+	message: string;
+	severity?: 'error' | 'warning';
+	suggestion?: string;
+	column?: number;
+};
 export const appRoot = (): string => path.join(process.cwd(), 'src', 'app');
 export const directories = async (root: string): Promise<string[]> =>
 	(await fs.readdir(root, { withFileTypes: true }))
@@ -82,7 +91,15 @@ export function exportOnly(content: string): boolean {
 	return parseSource(content).statements.every((node) => ts.isExportDeclaration(node) || ts.isEmptyStatement(node));
 }
 
-export async function importResolver(configFiles?: Map<string, string>): Promise<(file: string, source: string) => string | null> {
+export async function importResolver(configFiles?: Map<string, string>) {
+	return createResolver(process.cwd(), configFiles);
+}
+export const configNames = [...SVELTE_CONFIGS, ...VITE_CONFIGS, 'tsconfig.json', 'jsconfig.json', 'package.json'];
+export function createResolver(
+	root: string,
+	configFiles?: Map<string, string>,
+	dependencies?: Set<string>
+): (file: string, source: string) => string | null {
 	const aliases: Record<string, string> = {
 		'#contexts': 'src/app/Contexts',
 		'#presentation': 'src/app/Presentation',
@@ -92,27 +109,33 @@ export async function importResolver(configFiles?: Map<string, string>): Promise
 		'#lib': 'src/lib'
 	};
 	for (const name of [...SVELTE_CONFIGS, ...VITE_CONFIGS]) {
-		const configPath = path.join(process.cwd(), name);
-		try {
-			await fs.access(configPath);
-		} catch {
-			continue;
-		}
-		const content = await fs.readFile(configPath, 'utf8');
+		const configPath = path.join(root, name);
+		if (!existsSync(configPath)) continue;
+		const content = readFileSync(configPath, 'utf8');
 		configFiles?.set(configPath, content);
 		Object.assign(aliases, readStaticAliases(content));
 	}
-	const config =
-		ts.findConfigFile(process.cwd(), ts.sys.fileExists, 'tsconfig.json') ??
-		ts.findConfigFile(process.cwd(), ts.sys.fileExists, 'jsconfig.json');
-	if (config && path.dirname(config) === process.cwd()) {
+	const config = ts.findConfigFile(root, ts.sys.fileExists, 'tsconfig.json') ?? ts.findConfigFile(root, ts.sys.fileExists, 'jsconfig.json');
+	if (config && path.dirname(config) === root) {
 		const result = ts.getParsedCommandLineOfConfigFile(
 			config,
 			{},
-			{ ...ts.sys, readDirectory: () => [], onUnRecoverableConfigFileDiagnostic: () => {} }
+			{
+				...ts.sys,
+				readFile: (file) => {
+					dependencies?.add(file);
+					return ts.sys.readFile(file);
+				},
+				fileExists: (file) => {
+					dependencies?.add(file);
+					return ts.sys.fileExists(file);
+				},
+				readDirectory: () => [],
+				onUnRecoverableConfigFileDiagnostic: () => {}
+			}
 		);
 		const options = result?.options;
-		const base = options?.baseUrl ?? (options as { pathsBasePath?: string } | undefined)?.pathsBasePath ?? process.cwd();
+		const base = options?.baseUrl ?? (options as { pathsBasePath?: string } | undefined)?.pathsBasePath ?? root;
 		for (const [alias, targets] of Object.entries(options?.paths ?? {})) {
 			const target = targets[0];
 			if (target && alias !== '*' && !Object.hasOwn(aliases, alias.replace(/\/\*$/, ''))) aliases[alias] = path.resolve(base, target);
@@ -120,21 +143,21 @@ export async function importResolver(configFiles?: Map<string, string>): Promise
 	}
 	let imports: Record<string, unknown> = {};
 	try {
-		imports = JSON.parse(await fs.readFile(path.join(process.cwd(), 'package.json'), 'utf8')).imports ?? {};
+		imports = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).imports ?? {};
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
 	}
 	const entries = Object.entries(aliases).sort(([a], [b]) => b.length - a.length);
 	return (file, source) => {
 		const clean = source[0]! + source.slice(1).split(/[?#]/)[0]!;
-		const imported = resolvePackageImport(imports, clean, process.cwd());
+		const imported = resolvePackageImport(imports, clean, root);
 		if (imported) return imported;
 		if (clean.startsWith('.')) return path.resolve(path.dirname(file), clean);
 		if (path.isAbsolute(clean)) return path.resolve(clean);
 		for (const [key, target] of entries) {
 			const alias = key.replace(/\/\*$/, '');
 			if (clean !== alias && !clean.startsWith(`${alias}/`)) continue;
-			return path.resolve(process.cwd(), target.replace(/\/\*$/, ''), clean.slice(alias.length).replace(/^\//, ''));
+			return path.resolve(root, target.replace(/\/\*$/, ''), clean.slice(alias.length).replace(/^\//, ''));
 		}
 		return null;
 	};

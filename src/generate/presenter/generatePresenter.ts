@@ -19,6 +19,7 @@ import { planValidators } from '../validator/generateValidator.js';
 import { renderMethods, presenterMode, selectMode, type PresenterMode } from './PresenterTemplates.js';
 import { existingPresenter, selectMissing } from './generatePresenterMethod.js';
 export type GeneratePresenterOptions = ScopeOptions & {
+	constraints?: Record<string, string[]>;
 	contextName?: string;
 	aggregateName?: string;
 	useCasesName?: string;
@@ -182,7 +183,7 @@ export default async function generatePresenter(options: GeneratePresenterOption
 		content = '\nexport class ' + presenter + ' {\n\tconstructor(private readonly useCases: I' + useCasesName + ') {}\n\n' + body + '\n}\n';
 	}
 	changes.push({ file, original, updated: withImports(content, imports) });
-	changes.push(...(await planValidators(root, contextName, aggregateName, types)));
+	changes.push(...(await planValidators(root, contextName, aggregateName, types, options.constraints)));
 	await applyChanges(changes);
 	console.log('Presenter ' + (existing ? 'updated' : 'generated') + ': ' + file);
 }

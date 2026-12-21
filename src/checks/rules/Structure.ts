@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { appRoot, location, type Issue } from '../architecture.js';
+import { type Issue } from '../architecture.js';
 import type { Rule } from '../core/ProjectAnalysis.js';
 
 export const structure: Rule = (project) => {
@@ -11,7 +11,7 @@ export const structure: Rule = (project) => {
 		const name = path.basename(dir);
 		if (['consts', 'utils', 'common'].includes(name.toLowerCase()))
 			issue(dir, 'Utility directories Consts/utils/common are prohibited throughout src except src/routes');
-		if (name.toLowerCase() === 'shared' && dir !== path.join(appRoot(), 'Presentation', 'Shared'))
+		if (name.toLowerCase() === 'shared' && dir !== path.join(project.root, 'app', 'Presentation', 'Shared'))
 			issue(dir, 'Shared is allowed only at src/app/Presentation/Shared or in routes');
 		if (relative[0] === 'platform' && relative.length === 1) issue(dir, 'Legacy platform must migrate to ApplicationCore and bootstrap');
 		if (relative[0] !== 'app' || relative.length === 1) continue;
@@ -37,7 +37,7 @@ export const structure: Rule = (project) => {
 	for (const file of project.files) {
 		const name = path.basename(file);
 		if (
-			location(file)[0] !== '..' &&
+			project.location(file)[0] !== '..' &&
 			name !== 'index.ts' &&
 			!/^[A-Z][A-Za-z0-9]*(?:\.(?:test|spec|stories))?(?:\.(?:module|svelte|d))?\.[A-Za-z0-9]+$/.test(name)
 		)

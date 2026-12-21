@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 
-import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
@@ -108,10 +109,15 @@ test('real Kit 7: typecheck, build and concurrent SSR in both locales', async (t
 	const { root, put } = await setup(t);
 	const modules = join(root, 'node_modules');
 	await fs.mkdir(join(modules, '@azure-net/kit'), { recursive: true });
-	for (const dep of ['@sveltejs', 'svelte', 'vite', 'typescript', '@types', '@azure-net/tools'])
+	for (const dep of ['@sveltejs', 'svelte', 'vite', 'typescript', '@types'])
 		await fs.symlink(join(dependencies, dep), join(modules, dep), 'dir');
+	const kit = join(dependencies, '@azure-net/kit');
+	const installed = JSON.parse(await fs.readFile(join(kit, 'package.json'), 'utf8'));
+	const requireKit = createRequire(join(await fs.realpath(kit), 'package.json'));
+	for (const dep of Object.keys(installed.dependencies ?? {}))
+		await fs.symlink(dirname(requireKit.resolve(dep + '/package.json')), join(modules, dep), 'dir');
 	await fs.symlink(fileURLToPath(new URL('../', import.meta.url)), join(modules, '@azure-net/cli'), 'dir');
-	for (const file of ['dist', 'package.json'])
+	for (const file of ['dist', 'package.json', ...(installed.files?.includes('environment') ? ['environment'] : [])])
 		await fs.cp(join(dependencies, '@azure-net/kit', file), join(modules, '@azure-net/kit', file), { recursive: true });
 	await put(
 		'tsconfig.json',

@@ -1,6 +1,6 @@
 import ts from 'typescript';
-import { location, type Issue } from '../architecture.js';
-import { technical, type Rule } from '../core/ProjectAnalysis.js';
+import { type Issue } from '../architecture.js';
+import { technical, issueAt, type Rule } from '../core/ProjectAnalysis.js';
 import path from 'node:path';
 const interfaceName = (name: string): boolean => /^I[A-Z]/.test(name);
 const dependencyName = (name: string): boolean => /(?:Repository|Datasource|DataSource|UseCases)$/i.test(name);
@@ -11,12 +11,12 @@ export const domain: Rule = (project) => {
 	const barrels = new Set<string>();
 	for (const [file, source] of project.sources) {
 		if (technical(file)) continue;
-		const parts = location(file);
+		const parts = project.location(file);
 		const context = parts[0] === 'Contexts';
 		const domain = context && parts[parts[1] === 'SharedKernel' ? 2 : 3] === 'Domain';
 
 		const issue = (node: ts.Node, message: string): void => {
-			issues.push({ file, line: source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1, message });
+			issues.push(issueAt(node, message));
 		};
 		const basename = path.basename(file).replace(/(?:\.d)?\.[^.]+$/, '');
 		if (domain) {
@@ -184,8 +184,9 @@ export const domain: Rule = (project) => {
 		visit(source);
 	}
 
-	for (const file of barrels)
-		if (!project.files.has(file))
-			issues.push({ file, line: 1, message: 'Missing public Domain index.ts', suggestion: 'Run azure-net generate domain-indexes' });
+	if (!project.local)
+		for (const file of barrels)
+			if (!project.files.has(file))
+				issues.push({ file, line: 1, message: 'Missing public Domain index.ts', suggestion: 'Run azure-net generate domain-indexes' });
 	return issues;
 };

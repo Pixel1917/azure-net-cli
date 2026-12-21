@@ -58,7 +58,7 @@ export function crudMethods(name: string, route: string, idType: 'string' | 'num
 	];
 }
 
-export async function generateFeature(options: FeatureOptions = {}): Promise<void> {
+export async function generateFeature(options: FeatureOptions = {}, constraints?: Record<string, string[]>): Promise<void> {
 	const fromFile = options.spec ? JSON.parse(await fs.readFile(path.resolve(options.spec), 'utf8')) : {};
 	if (!fromFile || typeof fromFile !== 'object' || Array.isArray(fromFile)) throw new Error('Feature spec must be an object.');
 	const settings: FeatureOptions = { ...fromFile, ...Object.fromEntries(Object.entries(options).filter(([, v]) => v !== undefined)) };
@@ -132,7 +132,7 @@ export async function generateFeature(options: FeatureOptions = {}): Promise<voi
 		declarations.add(type.name);
 		if (!type.fields || typeof type.fields !== 'object' || Array.isArray(type.fields)) throw new Error('fields must be an object.');
 		for (const [key, value] of Object.entries(type.fields)) {
-			if (!/^[A-Za-z][A-Za-z0-9]*\??$/.test(key)) throw new Error('Invalid field: ' + key);
+			if (!/^[A-Za-z][A-Za-z0-9_]*\??$/.test(key)) throw new Error('Invalid field: ' + key);
 			validType(value);
 		}
 	}
@@ -282,6 +282,7 @@ export async function generateFeature(options: FeatureOptions = {}): Promise<voi
 	}
 	if (settings.presenter === false) return;
 	await generatePresenter({
+		constraints,
 		contextName: context,
 		aggregateName: aggregate,
 		useCasesName: meta.useCasesClassName,

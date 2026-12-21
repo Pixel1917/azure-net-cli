@@ -118,7 +118,7 @@ export const runtime: Rule = (project) => {
 		};
 		visit(source);
 	}
-	if (apps.size && !registered) {
+	if (!project.local && apps.size && !registered) {
 		const content = project.svelte.get(layout);
 		if (content && /\bregister\b|\bimport\b/.test(content) && !content.includes('#bootstrap'))
 			warn(layout, 'Cannot verify custom layout initialization. Check app.register().');
